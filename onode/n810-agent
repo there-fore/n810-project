@@ -1,0 +1,11 @@
+#!/bin/sh
+# Node side of the N810's `agent`: reads one task on stdin and runs it with OpenCode
+# (tools, files) in ~/work. Slower than `ask`: OpenCode sends ~6,700 tokens first.
+task=$(cat)
+if [ -z "$task" ]; then
+    echo "usage: agent <task>"
+    exit 1
+fi
+mkdir -p "$HOME/work" && cd "$HOME/work" || exit 1
+echo "(OpenCode in ~/work on onode; this can take a few minutes)" >&2
+exec env TERM=dumb NO_COLOR=1 /usr/local/bin/opencode run -m ollama/gemma4:e4b "$task" </dev/null

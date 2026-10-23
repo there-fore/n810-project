@@ -1,1 +1,3 @@
 *.sh text eol=lf
+n810/** text eol=lf
+onode/** text eol=lf

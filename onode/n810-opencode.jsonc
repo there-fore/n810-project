@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Local Ollama on this node. The first prompt takes about 5-7 min to process on 4 OCPU,
+  // longer than the 5-minute default, so the timeouts are raised.
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama (local)",
+      "options": {
+        "baseURL": "http://127.0.0.1:11434/v1",
+        "headerTimeout": 900000,
+        "chunkTimeout": 900000,
+        "timeout": false
+      },
+      "models": {
+        "gemma4:e4b": { "name": "Gemma 4 e4b" }
+      }
+    }
+  },
+  "model": "ollama/gemma4:e4b",
+  "small_model": "ollama/gemma4:e4b"
+}
