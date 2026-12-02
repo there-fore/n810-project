@@ -19,7 +19,7 @@
 #   raw   = log every touch event pygame delivers
 #   secs  = quit after this many seconds (default: run until the top-right
 #           corner is tapped, or Esc / q is pressed)
-import os, sys, time, math, random, array, wave, signal, threading, subprocess
+import os, sys, time, math, random, array, wave, signal, threading, subprocess, Queue
 import pygame
 from pygame.locals import *
 
@@ -61,6 +61,17 @@ CLAP_DROP = 8              # ...the peak / this (a clap rings on in a big room:
                            # 1428 -> 369 -> 140 -> 68 at school, baseline 8)...
 CLAP_SLICES = 3            # ...within this many slices (300 ms); else just loud
 CLAP_TRUST = -2
+VOICE_TIMES = 4            # voice: slices above this x baseline...
+VOICE_FLOOR = 12           # ...and above this (quiet booth: 1-4)...
+VOICE_ON = 5               # ...for this many of the last 10 (speech is loud
+                           # syllables with gaps: typical 6-11, top 10% ~88)
+VOICE_OFF_TIMES = 4        # ends below this x baseline...
+VOICE_OFF = 7              # ...for this many slices in a row (0.7 s)...
+VOICE_MAX = 60             # ...or after this many slices (6 s)
+PREROLL = 5                # slices kept from before it started (0.5 s)
+CHUNK_MIN = 2              # send speech to the mind this many slices at a time
+ULAW_GAIN = 8              # louder before 8-bit mu-law: N810 speech is quiet
+                           # (booth: 9-65 per slice), and mu-law's finest step is 8
 HIDE_TIME = 3.0            # s: hides after a clap
 HIDE_FOND = 1.5            # s: a fond Mote recovers faster
 PEEK_OUT = 1.0             # s: peeks out after hiding
@@ -86,6 +97,8 @@ CHIRPS = {
 # The mind: one open `ssh onode2 mote-mind` (Gemma E2B on onode writes the lines)
 MIND_CMD = ['ssh', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', 'onode2', 'mote-mind']
 MIND_WAIT = 4.0            # s: no line by then -> the fallback line
+MIND_WAIT_VOICE = 8.0      # s: the same for speech (sending + recognizing + the line)
+VOICE_TRUST = 1            # a reply to a gentle voice
 MIND_GAP = 8.0             # s: unprompted lines at least this far apart
 MIND_RETRY = 15.0          # s: reconnect this long after the connection drops
 MIND_STALE = 8.0           # s: a wish not sent by then is out of date
@@ -103,6 +116,8 @@ FALLBACK = {
     'door-bright': "So much bright out there!",
     'door-dim': "It's dim out there.",
     'goodnight': "Goodnight. You stayed with me.",
+    'heard': "Your voice is soft. I like it.",
+    'heard-nothing': "Hm? Was that a sound?",
 }
 BUBBLE = (246, 244, 234)
 BUBBLE_EDGE = (120, 110, 100)
@@ -347,12 +362,14 @@ def rms(chunk):
 
 
 class Mic:
-    # reads the mic in a thread; take() turns the slices into 'clap' / 'loud'
+    # reads the mic in a thread; take() turns the slices into events: 'clap',
+    # 'loud', and for speech 'listen' (it started), 'heard' (with the audio)
+    # or 'unheard' (listening was stopped)
     def __init__(self, verbose):
         self.verbose = verbose     # log every slice that isn't quiet
         self.proc = None
         self.lock = threading.Lock()
-        self.slices = []           # (arrival time, level) not yet handled
+        self.slices = []           # (arrival time, level, audio) not yet handled
         self.count = 0
         self.mute_until = 0
         self.muted = 0             # slices ignored after a chirp
@@ -361,6 +378,15 @@ class Mic:
         self.spike_base = 0
         self.after = 0             # slices since the spike
         self.started = None
+        self.can_listen = False    # set each frame: may Mote listen?
+        self.recent = []           # the last 10 slices: (loud for voice?, audio)
+        self.pre = []              # the PREROLL slices before those
+        self.recording = None      # audio slices while listening
+        self.still = 0             # quiet slices in a row while listening
+        self.sent = 0              # recorded slices already sent to the mind
+        self.heard_secs = 0.0      # length of the last recording
+        self.levels = None         # [(time, level)] of every slice, for `mic` mode
+        self.last = 0              # the newest slice's level
 
     def start(self):
         try:
@@ -384,11 +410,11 @@ class Mic:
                 log('mic streaming')
             buf += d
             while len(buf) >= MIC_SLICE:
-                level = rms(buf[:MIC_SLICE])
-                buf = buf[MIC_SLICE:]
+                chunk, buf = buf[:MIC_SLICE], buf[MIC_SLICE:]
+                level = rms(chunk)
                 self.lock.acquire()
                 try:
-                    self.slices.append((now(), level))
+                    self.slices.append((now(), level, chunk))
                 finally:
                     self.lock.release()
         log('mic stopped')
@@ -409,40 +435,91 @@ class Mic:
         return max(1, s[len(s) / 2])
 
     def take(self):
-        # returns [(name, level, baseline)] for the slices that arrived
+        # returns [(name, level, baseline, audio)] for the slices that arrived
         self.lock.acquire()
         try:
             got, self.slices = self.slices, []
         finally:
             self.lock.release()
         heard = []
-        for t, level in got:
+        for t, level, chunk in got:
             self.count += 1
             if self.count <= MIC_SKIP:
                 continue
+            self.last = level
+            if self.levels is not None:
+                self.levels.append((t, level))
+            base = self.baseline()
+            if self.recording is not None:
+                heard += self.keep_listening(level, chunk, base, t < self.mute_until)
             if t < self.mute_until:
                 self.muted += 1
+                self.push(False, chunk)
                 continue
             self.quiet = [(s, l) for s, l in self.quiet if t - s < BASE_WINDOW]
             base = self.baseline()
             if self.verbose and base and level >= QUIET_TIMES * base:
                 log('mic %d (baseline %d)' % (level, base))
+            loud = base is not None and level > max(VOICE_TIMES * base, VOICE_FLOOR)
+            self.push(loud, chunk)
+            if self.recording is None and self.can_listen \
+                    and len([1 for v, _ in self.recent if v]) >= VOICE_ON:
+                # someone is talking: keep what came just before too
+                self.recording = self.pre + [c for _, c in self.recent]
+                self.still = self.sent = 0
+                log('listening (baseline %d)' % base)
+                heard.append(('listen', level, base, None))
             if self.spike is not None:
                 # a clap is one spike, gone again within 300 ms
                 self.after += 1
                 if level < max(CLAP_FALL * self.spike_base, self.spike / CLAP_DROP):
-                    heard.append(('clap', self.spike, self.spike_base))
+                    heard.append(('clap', self.spike, self.spike_base, None))
                     self.spike = None
                 elif self.after >= CLAP_SLICES:
-                    heard.append(('loud', self.spike, self.spike_base))
+                    heard.append(('loud', self.spike, self.spike_base, None))
                     self.spike = None
                 continue
             if base and level > CLAP_TIMES * base and level > CLAP_FLOOR:
                 self.spike, self.spike_base, self.after = level, base, 0
                 continue
-            if base is None or level < QUIET_TIMES * base:
+            if self.recording is None and (base is None or level < QUIET_TIMES * base):
                 self.quiet.append((t, level))
+        if self.recording is not None and not self.can_listen:
+            log('listening stopped')
+            self.recording = None
+            heard.append(('unheard', 0, 0, None))
         return heard
+
+    def push(self, loud, chunk):
+        if len(self.recent) == 10:
+            self.pre = (self.pre + [self.recent[0][1]])[-PREROLL:]
+        self.recent = self.recent[-9:] + [(loud, chunk)]
+
+    def keep_listening(self, level, chunk, base, muted):
+        # adds a slice to the recording; ends it after 0.7 s of quiet or 6 s.
+        # Slices older than the last VOICE_OFF go to the mind at once ('chunk'),
+        # so most of it is there when they stop; 'heard' carries the rest,
+        # without the quiet end
+        self.recording.append(chunk)
+        if not muted and base and level < VOICE_OFF_TIMES * base:
+            self.still += 1
+        elif not muted:
+            self.still = 0
+        n = len(self.recording)
+        if self.still >= VOICE_OFF or n >= VOICE_MAX + PREROLL + 10:
+            why = self.still >= VOICE_OFF and 'quiet' or 'too long'
+            cut = n - min(self.still, VOICE_OFF - 2)
+            pcm = ''.join(self.recording[self.sent:cut])
+            self.recording = None
+            self.heard_secs = cut * 0.1
+            log('heard %.1f s of audio (ended: %s, %.1f s sent early)' % (
+                self.heard_secs, why, self.sent * 0.1))
+            return [('heard', level, base or 0, pcm)]
+        if n - VOICE_OFF - self.sent >= CHUNK_MIN:
+            pcm = ''.join(self.recording[self.sent:n - VOICE_OFF])
+            self.sent = n - VOICE_OFF
+            return [('chunk', level, base, pcm)]
+        return []
 
 
 def make_chirp(path, parts):
@@ -492,6 +569,40 @@ def chirp(name):
         MIC.mute_until = max(MIC.mute_until, now() + secs + CHIRP_MUTE)
 
 
+def ulaw_table():
+    # 16-bit sample (read unsigned) -> its mu-law byte, louder by ULAW_GAIN.
+    # Making it takes a few seconds, so it is saved in /tmp like the chirps
+    path = '/tmp/mote-ulaw-%d.bin' % ULAW_GAIN
+    try:
+        f = open(path, 'rb')
+        old = f.read()
+        f.close()
+        if len(old) == 65536:
+            return old
+    except IOError:
+        pass
+    out = []
+    for u in xrange(65536):
+        s = u >= 32768 and u - 65536 or u
+        s = max(-32768, min(32767, s * ULAW_GAIN))
+        sign = 0
+        if s < 0:
+            sign, s = 0x80, -s
+        s = min(s, 32635) + 0x84                 # G.711: clip, add the bias
+        exp, mask = 7, 0x4000
+        while exp > 0 and not s & mask:
+            exp, mask = exp - 1, mask >> 1
+        out.append(chr(~(sign | exp << 4 | (s >> (exp + 3)) & 0x0F) & 0xFF))
+    table = ''.join(out)
+    try:
+        f = open(path, 'wb')
+        f.write(table)
+        f.close()
+    except IOError, e:
+        log('ulaw table not saved: %s' % e)
+    return table
+
+
 class Mind:
     # one SSH connection to mote-mind, kept open; one request at a time.
     # Mote sets mote.wants; tick() sends it, and shows the line (or the
@@ -504,11 +615,41 @@ class Mind:
         self.replies = []          # (time, line) from mote-mind, not yet handled
         self.sent = []             # request numbers awaiting a reply, oldest first
         self.seq = 0
-        self.asked = None          # (number, trigger, time) while thinking
+        self.asked = None          # (number, trigger, time, wait) while thinking
         self.said = None           # (text, trigger, until) while a line shows
         self.last_said = -100.0
         self.last_try = -100.0
         self.connect_t = 0
+        self.streamed = False      # speech sent early, not yet answered
+        # one thread writes everything, in order: speech is big, the link is
+        # slow, and turning it into mu-law takes time, so the frames don't wait
+        self.out = Queue.Queue()   # (connection, line, 16-bit audio or None)
+        self.table = None
+        self.table_th = threading.Thread(target=self.load_table)
+        self.table_th.setDaemon(True)
+        self.table_th.start()
+        th = threading.Thread(target=self.writer)
+        th.setDaemon(True)
+        th.start()
+
+    def load_table(self):
+        t = now()
+        self.table = ulaw_table()
+        log('mu-law table ready in %.1f s' % (now() - t))
+
+    def writer(self):
+        while True:
+            proc, text, pcm = self.out.get()
+            data = ''
+            if pcm:
+                if self.table is None:
+                    self.table_th.join()
+                data = ''.join(map(self.table.__getitem__, array.array('H', pcm)))
+            try:
+                proc.stdin.write(text + '\n' + data)
+                proc.stdin.flush()
+            except (IOError, OSError, ValueError), e:
+                log('mind: cannot send (%s)' % e)
 
     def connect(self):
         self.last_try = self.connect_t = now()
@@ -545,14 +686,23 @@ class Mind:
             self.proc = None
             log('mind connection closed')
 
-    def write(self, text):
-        try:
-            self.proc.stdin.write(text + '\n')
-            self.proc.stdin.flush()
-            return True
-        except (IOError, OSError, AttributeError), e:
-            log('mind: cannot send (%s)' % e)
+    def write(self, text, pcm=None):
+        # pcm: 16-bit audio, sent as mu-law after the line (its length is in it)
+        if self.proc is None:
             return False
+        self.out.put((self.proc, text, pcm))
+        return True
+
+    def stream(self, pcm):
+        # speech while they are still talking: the mind keeps it for later
+        if self.ready and self.write('chunk=%d' % (len(pcm) / 2), pcm):
+            self.streamed = True
+
+    def drop(self):
+        # they stopped being heard (asleep, hiding): forget what was sent
+        if self.streamed and self.ready:
+            self.write('drop=1')
+        self.streamed = False
 
     def stop(self):
         proc, self.proc = self.proc, None
@@ -586,27 +736,52 @@ class Mind:
             if not self.asked or self.asked[0] != n:
                 log('mind: late line dropped: %s' % line)
                 continue
-            n, trig, t0 = self.asked
+            n, trig, t0, wait = self.asked
             self.asked = None
+            # "line=...", or "error=...", then "<TAB>heard=..." for speech
+            parts = line.split('\t')
+            heard = [p[6:] for p in parts[1:] if p.startswith('heard=')]
+            line = parts[0]
+            if trig == 'heard':
+                mote.feel_heard(heard and heard[0].strip() or None,
+                                line == 'error=heard nothing')
             if line.startswith('line=') and line[5:].strip():
                 text = line[5:].strip()
                 if trig == 'goodnight' and 'night' not in text.lower():
                     text += ' Goodnight.'
                 self.say(text, trig, 'mind %.1f s' % (at - t0))
+            elif line == 'error=heard nothing':
+                log('mind: heard nothing in the recording')
+                self.say(FALLBACK['heard-nothing'], trig, 'fallback, heard nothing')
             else:
                 log('mind: %s' % line)
                 self.say(FALLBACK[trig], trig, 'fallback, mind error')
-        if self.asked and t - self.asked[2] >= MIND_WAIT:
-            n, trig = self.asked[:2]
+        if self.asked and t - self.asked[2] >= self.asked[3]:
+            n, trig, t0, wait = self.asked
             self.asked = None
+            if trig == 'heard':
+                mote.feel_heard(None)
             if n is None:
                 self.say(FALLBACK[trig], trig, 'fallback, no mind')
             else:
-                self.say(FALLBACK[trig], trig, 'fallback, no line in %.0f s' % MIND_WAIT)
+                self.say(FALLBACK[trig], trig, 'fallback, no line in %.0f s' % wait)
         if self.said and t >= self.said[2]:
             self.said = None
+        if mote.voice is not None and not self.asked:
+            # a reply to speech skips the wait, and covers any other wish
+            pcm, mote.voice = mote.voice, None
+            if mote.state != 'awake':
+                log('mind: speech dropped (%s)' % mote.state)
+                self.drop()
+            else:
+                if mote.wants:
+                    log('mind: %s not said (speech instead)' % mote.wants)
+                    mote.wants = None
+                self.ask_voice(pcm, mote)
         trig = mote.wants
-        if trig and not self.asked:
+        if trig and mote.listening:
+            pass                       # don't cut off someone who is talking
+        elif trig and not self.asked:
             if mote.state == 'asleep' and trig != 'goodnight':
                 log('mind: %s dropped (asleep)' % trig)
                 mote.wants = None
@@ -624,12 +799,28 @@ class Mind:
             trig, mote.mood(), mote.trust, mote.memory_text())
         if self.ready and self.write(req):
             self.sent.append(self.seq)
-            self.asked = (self.seq, trig, now())
+            self.asked = (self.seq, trig, now(), MIND_WAIT)
             log('mind: asked %s' % trig)
         else:
             # no mind: think for a second, then the fallback line
-            self.asked = (None, trig, now() - MIND_WAIT + 1.0)
+            self.asked = (None, trig, now(), 1.0)
             log('mind: %s, not asked (%s)' % (trig, self.status()))
+
+    def ask_voice(self, pcm, mote):
+        # pcm = the end of the recording (8 kHz, 16-bit); the rest went early
+        self.seq += 1
+        note('ask heard')
+        req = 'trigger=heard\tmood=%s\ttrust=%d\tmemories=%s\tulaw=%d' % (
+            mote.mood(), mote.trust, mote.memory_text(), len(pcm) / 2)
+        self.streamed = False
+        if self.ready and self.write(req, pcm):
+            self.sent.append(self.seq)
+            self.asked = (self.seq, 'heard', now(), MIND_WAIT_VOICE)
+            log('mind: asked heard (last %.1f s of speech, %d bytes)' % (
+                len(pcm) / 16000.0, len(pcm) / 2))
+        else:
+            self.asked = (None, 'heard', now(), 1.0)
+            log('mind: speech, not sent (%s)' % self.status())
 
     def say(self, text, trig, source):
         t = now()
@@ -744,6 +935,9 @@ class Mote:
         self.wants_t = 0.0         # when it wanted it
         self.startle = None        # (time, trust, memories) before the last fright
         self.awake_since = 0.0
+        self.listening = False     # someone is talking: ripples
+        self.listen_since = 0.0
+        self.voice = None          # a recording for the mind to answer
 
     def mood(self):
         for top, name in MOODS:
@@ -941,6 +1135,35 @@ class Mote:
         self.change_trust(CLAP_TRUST, 'loud sound', False)
         self.remember('startled by a loud sound')
 
+    def feel_voice(self, name, pcm):
+        # someone talks: 'listen' (started), 'heard' (pcm = the recording),
+        # 'unheard' (listening stopped: asleep, hiding or thinking)
+        if name == 'listen':
+            self.listening = True
+            self.listen_since = now()
+            note('listen')
+        elif name == 'heard':
+            self.listening = False
+            self.voice = pcm
+            note('heard %.1f s' % MIC.heard_secs)
+        else:
+            self.listening = False
+            note('unheard')
+
+    def feel_heard(self, text, nothing=False):
+        # the mind's answer to speech arrived (text = what it heard, if known)
+        if nothing:
+            return
+        if text:
+            text = text.replace('|', ' ').replace('\t', ' ')
+            if len(text) > 40:
+                text = text[:40].rsplit(' ', 1)[0] + '...'
+            self.remember('heard "%s"' % text)
+            note('heard "%s"' % text)
+        else:
+            self.remember('heard a voice')
+        self.change_trust(VOICE_TRUST, 'gentle voice', False)
+
     def feel_touch(self, name, pos):
         if name in ('poke', 'pet', 'hold') and self.state != 'awake':
             log('touch %s ignored (%s)' % (name, self.state))
@@ -1056,7 +1279,7 @@ class Mote:
             return 0.45
         if self.expr == 'hide':
             return 1.0
-        if self.expr in ('notice', 'peek', 'peekout'):
+        if self.expr in ('notice', 'peek', 'peekout') or self.listening:
             return 0.0
         if self.mood() == 'timid':
             return 0.35
@@ -1157,6 +1380,19 @@ class Mote:
             hy = int(body.top - 6 - k * 70)
             draw_heart(screen, hx, hy, s, mix(BLUSH, self.background(), k))
             area = area.union(Rect(hx - s - 2, hy - s - 2, 2 * s + 4, 3 * s))
+
+        # listening: ripples spread out from its "ears", two at a time
+        if self.listening:
+            for side, a0, a1 in ((-1, 0.75 * math.pi, 1.25 * math.pi),
+                                 (1, -0.25 * math.pi, 0.25 * math.pi)):
+                ex = cx + side * (bw / 2 - 12)
+                for i in range(2):
+                    k = ((t - self.listen_since) / 0.8 + i / 2.0) % 1.0
+                    r = int(10 + k * 36)
+                    ring = Rect(ex - r, ey - r, 2 * r, 2 * r)
+                    pygame.draw.arc(screen, mix(TEXT, self.background(), k),
+                                    ring, a0, a1, 3)
+                area = area.union(Rect(ex - 50, ey - 50, 100, 100))
         return area
 
     def draw_eyes(self, screen, cx, ey, bw):
@@ -1347,6 +1583,55 @@ def mind_schedule():
     return steps
 
 
+def voice_schedule():
+    # talk to Mote 3 times, then stay quiet, then one clap
+    steps = [(0, 'Get ready: stay QUIET, light sensor uncovered', None)]
+    t = 6
+    for i in range(1, 4):
+        steps.append((t, 'Round %d of 3: SAY something gentle to Mote, in 3...' % i, None))
+        steps.append((t + 3, "TALK to Mote now, e.g. \"Hi Mote, it's okay\", then stop",
+                      'try talk %d (expect: ripples, thinking, a reply, trust +1)' % i))
+        t += 17
+    steps.append((t, 'Next: stay QUIET for 6 s, in 3...', None))
+    steps.append((t + 3, 'Stay QUIET now (Mote should not listen)',
+                  'try quiet (expect: no listening)'))
+    t += 9
+    steps.append((t, 'Next: CLAP once, in 3...', None))
+    steps.append((t + 3, 'CLAP once now', 'try clap (expect: startle, no listening)'))
+    steps.append((t + 10, 'Done', 'done'))
+    return steps
+
+
+def mic_schedule():
+    # how loud is quiet, talking and a clap here? (names: 'level <what> <secs>')
+    return [(0, 'Get ready: stay QUIET', None),
+            (3, 'Stay QUIET (4 s)', 'level quiet 4'),
+            (7, 'Next: TALK normally, about 30 cm away, in 3...', None),
+            (10, 'TALK normally now, keep talking (6 s)', 'level talk-normal 6'),
+            (16, 'Next: TALK CLOSE, about 10 cm from the N810, in 3...', None),
+            (19, 'TALK CLOSE now, keep talking (6 s)', 'level talk-close 6'),
+            (25, 'Stop talking. Next: CLAP once, in 3...', None),
+            (28, 'CLAP once now', 'level clap 3'),
+            (31, 'Done', 'done')]
+
+
+def mic_summary():
+    log('--- mic summary (loudness per 100 ms slice) ---')
+    for t0, name in EVENTS:
+        if not name.startswith('level '):
+            continue
+        what, secs = name.split()[1:]
+        got = [l for t, l in MIC.levels if t0 <= t < t0 + float(secs)]
+        got.sort()
+        if not got:
+            log('%-12s no slices' % what)
+            continue
+        log('%-12s quietest %4d   typical %4d   loud (top 10%%) %4d   loudest %4d   (%d slices)' % (
+            what, got[0], got[len(got) / 2], got[len(got) * 9 / 10], got[-1], len(got)))
+    log('voice needs: above %d x baseline and above %d, for %d of 10 slices; baseline now %s' % (
+        VOICE_TIMES, VOICE_FLOOR, VOICE_ON, MIC.baseline()))
+
+
 def tries_summary(mote, what):
     log('--- %s summary (seconds after each prompt) ---' % what)
     marks = [i for i in range(len(EVENTS))
@@ -1414,12 +1699,15 @@ def main():
     for a in args:
         if a.isdigit():
             limit = int(a)
-        elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind'):
+        elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
+                   'voice', 'mic'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
 
     # the mic takes about half a second to start, so it starts first
-    MIC = Mic(mode in ('clap', 'hide'))
+    MIC = Mic(mode in ('clap', 'hide', 'voice'))
+    if mode == 'mic':
+        MIC.levels = []
     MIC.start()
     # so does the mind's SSH connection (about 3 s)
     MIND = Mind('nomind' not in args)
@@ -1468,6 +1756,10 @@ def main():
         steps = show_schedule()
     elif mode == 'mind':
         steps = mind_schedule()
+    elif mode == 'voice':
+        steps = voice_schedule()
+    elif mode == 'mic':
+        steps = mic_schedule()
     if steps and limit is None:
         limit = steps[-1][0] + 1
     prompt = ''
@@ -1525,8 +1817,18 @@ def main():
                 log('lux %s -> %s' % (last_lux, lux))
             last_lux = lux
             mote.feel_light(lux)
-        for name, level, base in MIC.take():
-            mote.feel_sound(name, level, base)
+        # it listens only while awake, not hiding, and not waiting on the mind
+        MIC.can_listen = (mote.state == 'awake' and mote.expr != 'hide'
+                          and not MIND.asked)
+        for name, level, base, pcm in MIC.take():
+            if name == 'chunk':
+                MIND.stream(pcm)
+            elif name in ('listen', 'heard', 'unheard'):
+                if name == 'unheard':
+                    MIND.drop()
+                mote.feel_voice(name, pcm)
+            else:
+                mote.feel_sound(name, level, base)
         mote.update(touch.take_stroked())
         MIND.tick(mote)
 
@@ -1557,6 +1859,8 @@ def main():
             debug += '   door open'
         if MIC.started is not None:
             debug += '   mic %s' % (MIC.baseline() or '-')
+            if mode == 'mic':
+                debug += ', now %d' % MIC.last           # live loudness
         debug += '   mind %s' % MIND.status()
         if scene != last_scene:
             if k >= 1:
@@ -1632,8 +1936,10 @@ def main():
         touch_summary(touch, mote)
     elif mode == 'door':
         tries_summary(mote, 'door')
-    elif mode in ('clap', 'hide', 'mind'):
+    elif mode in ('clap', 'hide', 'mind', 'voice'):
         tries_summary(mote, mode)
+    elif mode == 'mic':
+        mic_summary()
     MIC.stop()
     MIND.stop()
     pygame.quit()
