@@ -1,0 +1,10 @@
+[Desktop Entry]
+Encoding=UTF-8
+Version=1.0
+Name=Mote
+Comment=A shy creature
+Exec=/home/user/mote/mote-launch.sh
+Icon=mote
+Terminal=false
+Type=Application
+X-Osso-Type=application/x-executable

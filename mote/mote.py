@@ -161,6 +161,8 @@ BLUSH = (250, 120, 120)
 ANGRY = (245, 175, 140)
 TEXT = (230, 230, 240)
 DIM_TEXT = (150, 160, 190)
+EXIT_LINE = (210, 215, 235)
+EXIT_FILL = (70, 82, 112)
 
 T0 = time.time()
 EVENTS = []                # (time, name) for the test summaries
@@ -227,6 +229,26 @@ LEAF = (90, 150, 90)
 POT = (180, 100, 70)
 LAMP = (240, 210, 150)
 POLE = (60, 50, 50)
+
+def make_exit_sign():
+    # A circled X with "exit" under it, for QUIT_BOX (tap it to quit).
+    # Drawn on its own surface once, then copied onto every frame.
+    s = pygame.Surface(QUIT_BOX.size).convert()
+    key = (255, 0, 255)
+    s.fill(key)
+    s.set_colorkey(key)
+    cx, cy, r, d = QUIT_BOX.width / 2, 32, 22, 9
+    pygame.draw.circle(s, EXIT_FILL, (cx, cy), r)
+    pygame.draw.circle(s, EXIT_LINE, (cx, cy), r, 2)
+    pygame.draw.line(s, EXIT_LINE, (cx - d, cy - d), (cx + d, cy + d), 4)
+    pygame.draw.line(s, EXIT_LINE, (cx - d, cy + d), (cx + d, cy - d), 4)
+    try:
+        img = pygame.font.Font(None, 22).render('exit', 1, EXIT_LINE)
+        s.blit(img, (cx - img.get_width() / 2, cy + r + 3))
+    except Exception:
+        pass
+    return s
+
 
 def draw_room(surf, dark):
     # the outside room as Mote sees it: wall, floor, window, picture, plant,
@@ -546,14 +568,26 @@ def make_chirp(path, parts):
     w.close()
 
 
+def cache_dir():
+    # Chirps and the mu-law table take ~30 s to make, so they are kept in
+    # Mote's own folder, which survives restarts (/tmp is wiped by them).
+    d = '/home/user/mote/cache'
+    try:
+        if not os.path.isdir(d):
+            os.makedirs(d)
+        return d
+    except OSError:
+        return '/tmp'
+
+
 def load_chirps():
-    # made once and kept in /tmp (they take a few seconds to compute)
+    # made once and kept in cache_dir()
     if not pygame.mixer.get_init():
         log('no sound: the mixer did not start')
         return
     t = now()
     for name, parts in CHIRPS.items():
-        path = '/tmp/mote-%s-1.wav' % name
+        path = '%s/mote-%s-1.wav' % (cache_dir(), name)
         if not os.path.exists(path):
             make_chirp(path, parts)
         SOUNDS[name] = (pygame.mixer.Sound(path), sum([p[0] for p in parts]))
@@ -571,8 +605,8 @@ def chirp(name):
 
 def ulaw_table():
     # 16-bit sample (read unsigned) -> its mu-law byte, louder by ULAW_GAIN.
-    # Making it takes a few seconds, so it is saved in /tmp like the chirps
-    path = '/tmp/mote-ulaw-%d.bin' % ULAW_GAIN
+    # Making it takes a few seconds, so it is saved like the chirps
+    path = '%s/mote-ulaw-%d.bin' % (cache_dir(), ULAW_GAIN)
     try:
         f = open(path, 'rb')
         old = f.read()
@@ -1725,6 +1759,7 @@ def main():
         log('no font: %s' % e)
         FONT = SMALL = SAY_FONT = None
     clock = pygame.time.Clock()
+    exit_sign = make_exit_sign()
     load_chirps()
     # the outside room is drawn once per darkness level, then only copied
     rooms = []
@@ -1913,6 +1948,9 @@ def main():
                 dirty.append(DEBUG_AREA)
             if SMALL:
                 screen.blit(SMALL.render(debug, 1, DIM_TEXT), (20, H - 32))
+        # the exit sign goes on top of everything; any repaint that reached
+        # it is already in the update list, so it needs no update of its own
+        screen.blit(exit_sign, QUIT_BOX)
         if dirty is None:
             pygame.display.flip()
         else:

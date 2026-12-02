@@ -13,6 +13,7 @@ Open X Terminal from Menu > Utilities > X Terminal.
 | `ask <question>` | Plain-text answer from `gemma4:e4b` on the node | 26–36 s |
 | `agent <task>` | OpenCode file or coding task on the node, in `~/work` | Minutes (491 s for one task) |
 | `oc` | OpenCode full-screen. Prints garbage (`66;`, `w=1`); don't use | — |
+| `mote` | Start Mote (or Menu > Extras > Mote). Quit: tap **exit**, top right. Logs: `/home/user/mote/logs` | ~1 s; mind ~7 s |
 | `ssh onode2` | Log in to the node as `n810` | ~3.6 s |
 | `/sbin/ifconfig wlan0` | Current IP (read `inet addr:`) | — |
 | `sudo gainroot` | Root shell | — |
@@ -85,6 +86,7 @@ The prompt should read `ubuntu@smalldevllmnode`. If it doesn't, you're still on 
 | openssh (client, server) | package | SSH in from the laptop and out to the node; sftp, scp |
 | pc-connectivity-manager, maemo-control-usb | package | USB networking setup (not in use yet) |
 | `ask`, `agent`, `oc` | script in `/home/user`, linked in `/usr/bin` | Launchers above |
+| Mote | `/home/user/mote` (`mote` in `/usr/bin`, Menu > Extras), added 2026-12-02 | The creature demo; runs without the laptop. Update: copy files to `/tmp/mote-install`, run `sh install-mote.sh` as root (see `mote/install-mote.sh`) |
 | `id_rsa_onode`, `onode2` config | key and config, in both `/root/.ssh` and `/home/user/.ssh` | Login to the node |
 | python2.5, python2.5-pygame (with numeric, libsdl-ttf) | package, added 2026-10-25 | Python 2.5.2 + pygame 1.7.1 for the creature demo and probes |
 | gstreamer0.10-tools | package, added 2026-10-25 | `gst-launch-0.10`, used to record the mic (`dsppcmsrc`) |
