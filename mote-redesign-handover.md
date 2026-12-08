@@ -11,8 +11,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | # | Item | State |
 |---|---|---|
 | 1 | Groundwork | **Done** 2026-12-08 |
-| 2 | New look | next |
-| 3 | Room and needs | |
+| 2 | New look | **Done** 2026-12-08 |
+| 3 | Room and needs | next |
 | 4 | Mind lines for every event | |
 | 5 | Title and ending screens | |
 | 6 | Nap | |
@@ -30,6 +30,16 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - Clap startle and listening are off; the mic isn't started at all (saves ~17% CPU). It comes back only for the hello at the egg (item 7).
 - Mood-change lines are off (`MOOD_LINES`); Part 3b doesn't list them.
 - Tested on the N810 (`fast 40`): 20 fps, 21-22% CPU. Needs ran down, low lines fell back to the device lines (the old mote-mind doesn't know the new triggers yet: item 4).
+
+## Item 2: new look (done)
+
+- Warm paper with grain, drawn once per darkness level (`draw_inside`); Mote is a wobbly 24-point watercolour blob with a lighter wash and soft blots, dot eyes (small capsules: pygame's tiny ellipses come out as diamonds), a one-line mouth. Colour from the personality, paler when timid, warmer when fond, dusty red when annoyed.
+- Expressions: `^ ^` happy/eating/playing, `u u` held, `> <` poked, chewing mouth, wavy mouth (groggy, ugh), frown (sad, annoyed). Eyes glance around now and then.
+- Bubbles: soft white, faint shadow, no outlines.
+- **Speed:** the first version drew Mote in 22 ms a frame (96% CPU). The wobble is now worked out once at start (100 shapes over a 20 s loop, about 2 s at startup) and colour mixes are cached: 11 ms a frame, **20 fps at about 50% CPU** with the mic off.
+- `mote look` cycles personalities and expressions and saves screenshots to `/home/user/mote/snaps` (cropped to Mote's area). From the laptop: `ssh n810 'cd /home/user/mote/snaps && tar cf - *.bmp | gzip -c && rm -f *.bmp' | tar xzf -` (gzip makes it 20x faster than copying the BMPs).
+- The N810's `/tmp` holds only 512 KB.
+- The outside room (keyboard door) still has the old style until item 8.
 
 ## Not working / open
 

@@ -295,9 +295,10 @@ class Need:
         return '%s %d' % (self.name, self.value)
 
 
-BUBBLE = (246, 244, 234)
-BUBBLE_EDGE = (120, 110, 100)
-BUBBLE_TEXT = (40, 30, 30)
+BUBBLE = (253, 251, 247)   # soft white bubbles...
+BUBBLE_SHADOW = (214, 204, 188)   # ...with a faint shadow, no outline
+BUBBLE_DOT = (200, 190, 178)
+BUBBLE_TEXT = (74, 64, 58) # dark warm grey
 
 POKE_TIME = 0.6            # down and up within this, and still -> poke (taps: 0.05-0.55 s)
 STILL = 20                 # px: moved less than this from where it went down
@@ -327,18 +328,32 @@ QUIT_BOX = Rect(W - 80, 0, 80, 80)
 PROMPT_AREA = Rect(0, 0, W, 60)
 DEBUG_AREA = Rect(0, H - 40, W - 90, 40)
 
-BG_AWAKE = (40, 52, 78)
+# The look (Part 1): flat watercolour blobs on warm paper, no outlines
+PAPER = (238, 232, 220)
+PAPER_SPECKS = 400         # grain: this many 1-2 px specks, a shade off
+DUSK = (52, 60, 98)        # night and naps: the room mixes toward this...
+DUSK_MIX = 0.62            # ...this far when fully dark
+SHADOW = (222, 212, 196)   # Mote's soft shadow on the floor
+INK = (62, 52, 48)         # eyes and mouth
+BODY_W, BODY_H = 220, 180  # Mote at full size (grown)
+BLOB_POINTS = 24           # points around the body's wobbly edge
+WOBBLE = 0.035             # how far the edge wobbles (share of the radius)
+WASH_LIGHT = 0.22          # the soft wash is this much lighter...
+BLOT_DARK = 0.07           # ...and the blots near the edge this much darker
+TIMID_PALE = 0.25          # timid: mixed toward white this much
+FOND_WARM = (236, 150, 110)
+FOND_MIX = 0.15            # fond: a touch warmer and stronger
+ANGRY_RED = (196, 112, 104)  # annoyed: the blob turns a dusty red
+HEART = (226, 132, 146)    # small flat pink hearts
+BG_AWAKE = PAPER           # (older names, still used by the door scene)
 BG_ASLEEP = (14, 16, 30)
-BODY = (250, 226, 160)
-BODY_DARK = (205, 180, 120)
-EYE = (40, 30, 30)
-CHEEK = (245, 170, 150)
-BLUSH = (250, 120, 120)
-ANGRY = (245, 175, 140)
-TEXT = (230, 230, 240)
-DIM_TEXT = (150, 160, 190)
-EXIT_LINE = (210, 215, 235)
-EXIT_FILL = (70, 82, 112)
+BODY = (226, 196, 120)
+EYE = INK
+BLUSH = HEART
+TEXT = (90, 78, 70)        # prompts, dark warm grey
+DIM_TEXT = (168, 156, 142) # the status line
+EXIT_LINE = (150, 138, 126)
+EXIT_FILL = (226, 218, 204)
 
 T0 = time.time()
 NOTES = []                # (time, name) for the test summaries
@@ -380,8 +395,77 @@ def read_slide():
         return s
     return None
 
+_MIXES = {}
+
 def mix(a, b, k):
-    return tuple([int(a[i] + (b[i] - a[i]) * k) for i in range(3)])
+    # remembered: the same few mixes come up every frame
+    key = (a, b, int(k * 100))
+    c = _MIXES.get(key)
+    if c is None:
+        k = key[2] / 100.0
+        c = _MIXES[key] = (int(a[0] + (b[0] - a[0]) * k), int(a[1] + (b[1] - a[1]) * k),
+                           int(a[2] + (b[2] - a[2]) * k))
+    return c
+
+FLOOR_Y = 418              # Mote's bottom sits here
+FLOOR_TOP = 330            # the floor band starts here
+BLOB_LOOP = 20.0           # s: the wobble repeats after this...
+BLOB_FRAMES = 100          # ...in this many shapes, worked out once at start
+_BLOBS = {}
+
+def blob(cx, cy, rx, ry, t, seed, n=BLOB_POINTS):
+    # points around a circle whose radius wobbles slowly with three sine
+    # waves: a hand-painted edge that breathes. The bottom is a bit flatter.
+    # The unit shapes are made once (6 ms each on the N810); a frame only scales one.
+    key = (n, seed)
+    if key not in _BLOBS:
+        w0 = 2 * math.pi / BLOB_LOOP
+        frames = []
+        for f in range(BLOB_FRAMES):
+            ft = f * BLOB_LOOP / BLOB_FRAMES
+            pts = []
+            for i in range(n):
+                a = 2 * math.pi * i / n
+                w = 1 + WOBBLE * (math.sin(3 * a + 4 * w0 * ft + seed)
+                                  + 0.7 * math.sin(5 * a - 3 * w0 * ft + seed * 2)
+                                  + 0.5 * math.sin(2 * a + 2 * w0 * ft + seed * 3))
+                y = math.sin(a)
+                if y > 0:
+                    y *= 0.88
+                pts.append((w * math.cos(a), w * y))
+            frames.append(pts)
+        _BLOBS[key] = frames
+    fr = _BLOBS[key][int(t * BLOB_FRAMES / BLOB_LOOP) % BLOB_FRAMES]
+    return [(cx + rx * x, cy + ry * y) for x, y in fr]
+
+
+def capsule(surf, color, cx, cy, w, h):
+    # a small upright oval: two circles and a bar (pygame's tiny ellipses
+    # come out as diamonds)
+    r = w / 2
+    if h <= w:
+        pygame.draw.rect(surf, color, Rect(cx - r, cy - h / 2, w, h))
+        return
+    pygame.draw.circle(surf, color, (cx, cy - h / 2 + r), r)
+    pygame.draw.circle(surf, color, (cx, cy + h / 2 - r), r)
+    pygame.draw.rect(surf, color, Rect(cx - r, cy - h / 2 + r, w, h - 2 * r))
+
+
+def paint_paper(surf, dark):
+    # the warm paper with its grain, mixed toward dusk by dark (0..1)
+    k = dark * DUSK_MIX
+    surf.fill(mix(PAPER, DUSK, k))
+    r = random.Random(7)                   # the same grain at every darkness
+    for i in range(PAPER_SPECKS):
+        c = r.random() < 0.5 and mix(PAPER, INK, 0.06) or mix(PAPER, (255, 255, 255), 0.35)
+        x, y, s = r.randrange(W), r.randrange(H), r.choice((1, 1, 2))
+        surf.fill(mix(c, DUSK, k), Rect(x, y, s, s))
+
+
+def draw_inside(surf, dark):
+    # the room Mote lives in, drawn once per darkness level
+    paint_paper(surf, dark)
+
 
 def draw_heart(screen, x, y, s, color):
     # two bumps and a point; (x, y) is between the bumps, s is half the width
@@ -1066,45 +1150,55 @@ def bubble_key(mind):
     return None
 
 
+def soft_shape(img, color, rect):
+    # a rounded rectangle (or a circle, if square): no outline
+    r = min(rect.width, rect.height) / 2
+    r = min(r, 22)
+    pygame.draw.rect(img, color, rect.inflate(-2 * r, 0))
+    pygame.draw.rect(img, color, rect.inflate(0, -2 * r))
+    for x, y in ((rect.left + r, rect.top + r), (rect.right - r - 1, rect.top + r),
+                 (rect.left + r, rect.bottom - r - 1), (rect.right - r - 1, rect.bottom - r - 1)):
+        pygame.draw.circle(img, color, (x, y), r)
+
+
 def make_bubble(key, mote, where):
     # draws a bubble once into its own image: returns (rect on screen, image).
     # where = (x, top of Mote) when the bubble first appeared; it stays there.
+    # Soft white shapes with a faint shadow, no outlines (Part 1).
     mx, top = where
+    sh = 3                                               # shadow offset
     if key[0] == 'say':
         lines = [SAY_FONT.render(l, 1, BUBBLE_TEXT, BUBBLE)
                  for l in wrap(key[1], SAY_FONT, SAY_WIDTH)]
         lh = SAY_FONT.get_linesize()
-        w = max([l.get_width() for l in lines]) + 36
-        h = lh * len(lines) + 24
-        tail = 30                                        # clear of Mote's head
-        x = max(10, min(W - w - 10, mx - w / 2))
-        y = max(66, top - 40 - tail - h)
-        img = pygame.Surface((w, h + tail)).convert()
+        w = max([l.get_width() for l in lines]) + 40
+        h = lh * len(lines) + 26
+        tail = 26                                        # clear of Mote's head
+        x = max(10, min(W - w - 10 - sh, mx - w / 2))
+        y = max(10, top - 30 - tail - h)
+        img = pygame.Surface((w + sh, h + tail + sh)).convert()
         img.fill(BUBBLE_KEY)
-        tx = mx - x                                      # tail, pointing at Mote
-        tx = max(20, min(w - 20, tx))
-        pts = [(tx - 14, h - 2), (tx + 14, h - 2), (tx, h + tail - 1)]
-        pygame.draw.polygon(img, BUBBLE, pts)
-        pygame.draw.lines(img, BUBBLE_EDGE, 0, [pts[0], pts[2], pts[1]], 2)
-        pygame.draw.rect(img, BUBBLE, Rect(0, 0, w, h))
-        pygame.draw.rect(img, BUBBLE_EDGE, Rect(0, 0, w, h), 2)
-        pygame.draw.line(img, BUBBLE, pts[0], pts[1], 2)
+        tx = max(26, min(w - 26, mx - x))                # tail, pointing at Mote
+        pts = [(tx - 12, h - 4), (tx + 10, h - 4), (tx - 4, h + tail - 1)]
+        for off, col in ((sh, BUBBLE_SHADOW), (0, BUBBLE)):
+            pygame.draw.polygon(img, col, [(px + off, py + off) for px, py in pts])
+            soft_shape(img, col, Rect(off, off, w, h))
         for i, l in enumerate(lines):
-            img.blit(l, (18, 12 + i * lh))
+            img.blit(l, (20, 13 + i * lh))
     else:
-        img = pygame.Surface((120, 110)).convert()
+        img = pygame.Surface((124, 112)).convert()
         img.fill(BUBBLE_KEY)
-        cloud = Rect(5, 5, 110, 60)
-        for r, cx, cy in ((7, 15, 100), (11, 30, 82)):  # trail toward Mote
-            pygame.draw.circle(img, BUBBLE, (cx, cy), r)
-        pygame.draw.ellipse(img, BUBBLE, cloud)
-        pygame.draw.ellipse(img, BUBBLE_EDGE, cloud, 2)
-        for i in range(3):
-            on = key[1] == i
-            pygame.draw.circle(img, on and BUBBLE_TEXT or BUBBLE_EDGE,
-                               (36 + 24 * i, 35), on and 7 or 5)
-        x = min(W - 125, mx + 90)
-        y = max(66, top - 120)
+        for off, col in ((sh, BUBBLE_SHADOW), (0, BUBBLE)):
+            for r, cx, cy in ((6, 14, 102), (10, 28, 84)):   # trail toward Mote
+                pygame.draw.circle(img, col, (cx + off, cy + off), r)
+            pygame.draw.ellipse(img, col, Rect(6 + off, 4 + off, 112, 66))
+        if key[0] == 'think':
+            for i in range(3):
+                on = key[1] == i
+                pygame.draw.circle(img, on and BUBBLE_TEXT or BUBBLE_DOT,
+                                   (38 + 24 * i, 37), on and 7 or 5)
+        x = min(W - 128, mx + 80)
+        y = max(10, top - 118)
     img.set_colorkey(BUBBLE_KEY)
     return Rect((x, y), img.get_size()), img
 
@@ -1157,6 +1251,12 @@ class Mote:
         self.needs = [Need(*row) for row in NEEDS]
         self.need = dict([(n.name, n) for n in self.needs])
         self.empty_acc = 0.0       # s a need has stayed empty (growth -1 per 10 s)
+        self.seed = random.uniform(0, 6.28)   # this Mote's own wobble
+        # a few soft blots near the edge, on the lower right (away from the wash)
+        self.blots = [(random.uniform(-0.6, 1.8), random.uniform(0.7, 0.8),
+                       random.uniform(6, 11)) for i in range(3)]
+        self.glance = (0, 0)       # eyes slide a few px now and then
+        self.next_glance = now() + 3
         self.set_personality(random.choice(PERSONALITY_ORDER), 'random for now')
 
     def set_personality(self, name, why):
@@ -1536,6 +1636,9 @@ class Mote:
         if self.state == 'awake' and t >= self.next_blink:
             self.blink_until = t + 0.15
             self.next_blink = t + random.uniform(2.5, 6.0)
+        if t >= self.next_glance:
+            self.glance = random.choice(((0, 0), (0, 0), (-4, 0), (4, 0), (3, -2), (-3, -2)))
+            self.next_glance = t + random.uniform(1.5, 4.0)
         if self.expr == 'hide' and t >= self.expr_until:
             self.set_expr('peekout', PEEK_OUT)           # the coast is clear?
             chirp('peek')
@@ -1582,14 +1685,18 @@ class Mote:
             return 1.0 - k + 0.4 * math.sin(k * math.pi * 3) * (1 - k)
         if t < self.blink_until:
             return 1.0
-        if self.expr == 'annoyed':
+        if self.expr in ('annoyed', 'ugh'):
             return 0.45
+        if self.expr == 'groggy':
+            return 0.6
+        if self.expr == 'sad':
+            return 0.3
         if self.expr == 'hide':
             return 1.0
-        if self.expr in ('notice', 'peek', 'peekout') or self.listening:
+        if self.expr in ('notice', 'peek', 'peekout', 'stretch', 'hop') or self.listening:
             return 0.0
         if self.mood() == 'timid':
-            return 0.35
+            return 0.25
         return 0.0
 
     def darkness(self):
@@ -1604,10 +1711,22 @@ class Mote:
         return 0.0
 
     def background(self):
-        # the inside colour; in the outside room, roughly the wall's
+        # roughly the colour behind Mote (for things that fade into it)
         if self.door:
             return mix(WALL, BG_ASLEEP, self.darkness() * 0.85)
-        return mix(BG_AWAKE, BG_ASLEEP, self.darkness())
+        return mix(PAPER, DUSK, self.darkness() * DUSK_MIX)
+
+    def body_color(self):
+        # personality colour, shifted by mood, expression and the dark
+        c = self.base_color
+        mood = self.mood()
+        if mood == 'timid':
+            c = mix(c, (255, 255, 255), TIMID_PALE)
+        elif mood == 'fond':
+            c = mix(c, FOND_WARM, FOND_MIX)
+        if self.expr == 'annoyed':
+            c = mix(c, ANGRY_RED, 0.75)
+        return mix(c, DUSK, self.darkness() * DUSK_MIX * 0.8)
 
     def draw(self, screen):
         # draws Mote (not the background); returns the area it covered
@@ -1616,10 +1735,9 @@ class Mote:
         calm = self.expr == 'calm'
         breath = math.sin(self.phase)
         depth = 0.03
+        bw, bh = BODY_W, BODY_H
         if asleep:
-            bw, bh = 280, 150                            # curled up, flatter
-        else:
-            bw, bh = 240, 190
+            bw, bh = int(bw * 1.12), int(bh * 0.8)       # curled up, flatter
         if calm:                                         # held: settles, sinks
             k = min(1.0, (t - self.expr_since) / 0.6)
             bw, bh = int(bw * (1 + 0.08 * k)), int(bh * (1 - 0.12 * k))
@@ -1627,54 +1745,69 @@ class Mote:
         stretch = squash = hop = lean = 0
         if self.state == 'waking':
             stretch = math.sin((t - self.since) / WAKE_ANIM * math.pi) * 30
+        if self.expr == 'stretch':                       # sunrise: a long stretch
+            stretch = math.sin(min(1.0, (t - self.expr_since) / 1.2) * math.pi) * 40
         if self.expr == 'flinch':
             squash = 25 * max(0.0, self.expr_until - t) / 0.4
         if self.expr == 'peek':                          # rises, tall and alert
             stretch = 18 * min(1.0, (t - self.expr_since) / 0.4)
-        # hiding (after a clap): small, low, trembling; peeking out undoes it
+        if self.expr == 'eat':                           # chews: little squashes
+            squash = 8 * abs(math.sin((t - self.expr_since) * math.pi * 4))
         hide = 0.0
         if self.expr == 'hide':
             hide = min(1.0, (t - self.expr_since) / 0.15)
         elif self.expr == 'peekout':
             hide = max(0.0, 1.0 - (t - self.expr_since) / 0.6)
-        scale = self.scale * (1 - 0.4 * hide)
+        scale = self.scale * self.size() * (1 - 0.4 * hide)
         bw = int((bw * (1 + depth * breath) - stretch * 0.5 + squash) * scale)
         bh = int((bh * (1 - depth * breath) + stretch - squash) * scale)
-        if self.mood() == 'fond' and self.state == 'awake' and not calm and not hide:
-            hop = int(abs(math.sin(t * math.pi / 0.6)) * 10)
+        if self.expr in ('hop', 'play'):
+            hop = int(abs(math.sin((t - self.expr_since) * math.pi / 0.4)) * 22 * scale)
+        elif self.mood() == 'fond' and self.state == 'awake' and not calm and not hide \
+                and not self.expr:
+            hop = int(abs(math.sin(t * math.pi / 0.6)) * 8)
         if self.finger and self.expr == 'happy':
             lean = max(-15, min(15, (self.finger[0] - self.x) / 4))
         shake = 0
-        self.color = BODY
-        if self.expr == 'annoyed':                       # shakes, goes red
+        if self.expr == 'annoyed':                       # shakes
             shake = int(math.sin(t * 2 * math.pi * 8) * 5)
-            self.color = ANGRY
         elif self.expr == 'hide':                        # trembles
             shake = int(math.sin(t * 2 * math.pi * 12) * 3)
         if asleep and t - self.stir_since < STIR_TIME:   # stirs: rolls a little
             k = (t - self.stir_since) / STIR_TIME
             shake = int(math.sin(k * math.pi * 2) * 14 * (1 - k))
-            bh += int(math.sin(k * math.pi) * 12)
+        if self.expr == 'groggy':                        # slow sway
+            lean = int(math.sin((t - self.expr_since) * math.pi * 0.8) * 6)
         cx = int(self.x + lean + shake)
-        body = Rect(cx - bw / 2, 400 + int(50 * hide) - hop - bh, bw, bh)
+        base = self.base_y() + int(50 * hide)
+        body = Rect(cx - bw / 2, base - hop - bh + bh / 16, bw, bh)   # flat bottom on the floor
         self.body = body
-        pygame.draw.ellipse(screen, BODY_DARK, body.move(0, 6))
-        pygame.draw.ellipse(screen, self.color, body)
-        area = body.inflate(10, 20)
+        self.color = color = self.body_color()
 
-        ey = body.top + bh * 2 / 5
-        cheek = CHEEK
-        if self.expr in ('happy', 'calm'):
-            cheek = BLUSH
-        for ex in (cx - bw / 3, cx + bw / 3):
-            pygame.draw.circle(screen, cheek, (ex, ey + 30), 10)
-        self.draw_eyes(screen, cx, ey, bw)
+        # soft shadow on the floor, smaller while hopping
+        sw = int(bw * 0.8 * (1 - min(0.4, hop / 60.0)))
+        shadow = Rect(cx - sw / 2, base - 6, sw, 14)
+        pygame.draw.ellipse(screen, mix(SHADOW, DUSK, self.darkness() * DUSK_MIX), shadow)
+        # the body: a wobbly watercolour blob, a lighter wash, a few blots
+        cy = body.centery
+        pygame.draw.polygon(screen, color, blob(cx, cy, bw / 2, bh / 2, t, self.seed))
+        wash = mix(color, (255, 255, 255), WASH_LIGHT)
+        pygame.draw.polygon(screen, wash, blob(cx - bw / 14, cy - bh / 10,
+            bw * 0.36, bh * 0.33, t, self.seed + 2, 16))
+        blot = mix(color, INK, BLOT_DARK)
+        for a, d, r in self.blots:
+            pygame.draw.circle(screen, blot, (int(cx + math.cos(a) * bw / 2 * d),
+                int(cy + math.sin(a) * bh / 2 * d)), max(2, int(r * scale)))
+        area = body.inflate(16, 16).union(shadow)
+
+        ey = body.top + bh * 36 / 100
+        self.draw_face(screen, cx, ey, bw, bh, scale)
 
         # floating z's while asleep
         if asleep and FONT:
             for i in range(3):
                 k = ((t - self.since) / 3.0 + i / 3.0) % 1.0
-                img = FONT.render('z', 1, mix(TEXT, BG_ASLEEP, k))
+                img = FONT.render('z', 1, mix(PAPER, self.background(), k))
                 pos = (int(cx + bw / 2 - 10 + k * 60), int(body.top - 20 - k * 120))
                 screen.blit(img, pos)
                 area = area.union(Rect(pos, img.get_size()))
@@ -1685,10 +1818,10 @@ class Mote:
             s = 9
             hx = int(cx + bw / 4 + math.sin(k * math.pi * 2) * 6)
             hy = int(body.top - 6 - k * 70)
-            draw_heart(screen, hx, hy, s, mix(BLUSH, self.background(), k))
+            draw_heart(screen, hx, hy, s, mix(HEART, self.background(), k))
             area = area.union(Rect(hx - s - 2, hy - s - 2, 2 * s + 4, 3 * s))
 
-        # listening: ripples spread out from its "ears", two at a time
+        # listening: ripples spread out from its sides, two at a time
         if self.listening:
             for side, a0, a1 in ((-1, 0.75 * math.pi, 1.25 * math.pi),
                                  (1, -0.25 * math.pi, 0.25 * math.pi)):
@@ -1702,47 +1835,93 @@ class Mote:
                 area = area.union(Rect(ex - 50, ey - 50, 100, 100))
         return area
 
-    def draw_eyes(self, screen, cx, ey, bw):
+    def draw_face(self, screen, cx, ey, bw, bh, scale):
+        # tiny dark eyes and one line for a mouth (Part 1)
+        t = now()
         lid = max(0.0, min(1.0, self.lid()))
-        look = (0, 0)
+        s = max(0.45, scale)
+        ink = mix(INK, DUSK, self.darkness() * 0.3)
+        lw = max(2, int(round(3 * s)))                   # line width
+        ew, eh = max(4, int(7 * s)), max(5, int(11 * s)) # eye oval
+        gap = max(9, int(bw * 0.12))                     # eye centre from the middle
+        look = list(self.glance)
         if self.finger and self.mood() != 'timid':
             dx, dy = self.finger[0] - cx, self.finger[1] - ey
             d = max(1.0, math.sqrt(dx * dx + dy * dy))
-            look = (int(5 * dx / d), int(5 * dy / d))
-        r = 15
-        if self.expr == 'notice':
-            r = 17                                       # eyes widen
-        elif self.expr == 'peek':                        # wide, looking around
-            r = 17
-            k = now() - self.expr_since
-            look = (int(7 * math.sin(k * 2 * math.pi / 1.5)), -3)
+            look = [int(4 * dx / d), int(3 * dy / d)]
+        if self.expr == 'peek':                          # looking around
+            look = [int(6 * math.sin((t - self.expr_since) * 2 * math.pi / 1.5)), -2]
         elif self.expr == 'peekout':                     # wary: quick glances
-            r = 17
-            k = now() - self.expr_since
-            look = (int(7 * math.sin(k * 2 * math.pi / 0.5)), -2)
-        for side, ex in ((-1, cx - bw / 5), (1, cx + bw / 5)):
-            if self.expr == 'happy':                     # ^ ^
-                pygame.draw.lines(screen, EYE, 0,
-                    [(ex - 12, ey + 4), (ex, ey - 6), (ex + 12, ey + 4)], 4)
-            elif self.expr == 'calm':                    # closed, content: u u
-                pygame.draw.lines(screen, EYE, 0, [(ex - 13, ey), (ex - 7, ey + 5),
-                    (ex, ey + 7), (ex + 7, ey + 5), (ex + 13, ey)], 4)
-            elif self.expr == 'flinch':                  # > <
-                pygame.draw.lines(screen, EYE, 0, [(ex + 8 * side, ey - 8),
-                    (ex - 8 * side, ey), (ex + 8 * side, ey + 8)], 4)
-            elif lid >= 0.95:
-                pygame.draw.line(screen, EYE, (ex - 14, ey + 4), (ex + 14, ey + 4), 4)
+            look = [int(6 * math.sin((t - self.expr_since) * 2 * math.pi / 0.5)), -2]
+        elif self.expr == 'ugh':                         # turns away
+            look = [int(bw * 0.12), 1]
+        ex0, ey0 = cx + look[0], ey + look[1]
+        ex0 = max(cx - bw / 4, min(cx + bw / 4, ex0))
+        e = self.expr
+        for side in (-1, 1):
+            ex = ex0 + side * gap
+            if e in ('happy', 'eat', 'hop', 'play'):       # ^ ^
+                pygame.draw.lines(screen, ink, 0, [(ex - ew, ey0 + eh / 4),
+                    (ex, ey0 - eh / 3), (ex + ew, ey0 + eh / 4)], lw)
+            elif e == 'calm' or (e == 'stretch' and lid < 0.95):   # u u
+                pygame.draw.lines(screen, ink, 0, [(ex - ew, ey0 - eh / 5),
+                    (ex - ew / 2, ey0 + eh / 4), (ex + ew / 2, ey0 + eh / 4),
+                    (ex + ew, ey0 - eh / 5)], lw)
+            elif e == 'flinch':                          # > <
+                pygame.draw.lines(screen, ink, 0, [(ex + ew * side, ey0 - eh / 2),
+                    (ex - ew * side, ey0), (ex + ew * side, ey0 + eh / 2)], lw)
+            elif lid >= 0.95:                            # closed: a short line
+                pygame.draw.line(screen, ink, (ex - ew, ey0 + 1), (ex + ew, ey0 + 1), lw)
             else:
-                px, py = ex + look[0], ey + look[1]
-                pygame.draw.circle(screen, EYE, (px, py), r)
-                pygame.draw.circle(screen, (255, 255, 255), (px + 5, py - 5), 4)
-                if lid > 0:
-                    size = 2 * r + 14
-                    pygame.draw.rect(screen, self.color,
-                        Rect(ex - r - 7, ey - r - 7, size, int(size * lid) + 1))
-            if self.expr == 'annoyed':                   # frown: thick brows
-                pygame.draw.line(screen, EYE, (ex + 22 * side, ey - 34),
-                                 (ex - 16 * side, ey - 16), 7)
+                h = max(2, int(eh * (1 - lid)))
+                capsule(screen, ink, ex, ey0 + eh / 2 - h / 2, ew, h)
+        # the mouth
+        my = ey + int(bh * 0.2)
+        mw = max(6, int(bw * 0.07))
+        kind = self.mouth()
+        if kind == 'open':
+            ow, oh = max(5, int(9 * s)), max(5, int(11 * s))
+            if e == 'eat':                               # chewing
+                oh = max(3, int(oh * (0.4 + 0.6 * abs(math.sin((t - self.expr_since) * math.pi * 4)))))
+            pygame.draw.ellipse(screen, ink, Rect(cx - ow / 2, my - oh / 2, ow, oh))
+        elif kind == 'flat':
+            pygame.draw.line(screen, ink, (cx - mw, my), (cx + mw, my), lw)
+        else:
+            pts = []
+            for i in range(7):
+                k = i / 6.0 * 2 - 1                      # -1 .. 1
+                if kind == 'smile':
+                    dy = (1 - k * k) * 5 * s
+                elif kind == 'frown':
+                    dy = -(1 - k * k) * 5 * s
+                else:                                    # wavy (groggy, ugh)
+                    dy = math.sin(k * math.pi * 2) * 2.5 * s
+                pts.append((cx + int(k * mw), my + int(dy)))
+            pygame.draw.lines(screen, ink, 0, pts, lw)
+
+    def mouth(self):
+        e = self.expr
+        if self.state == 'asleep':
+            return 'flat'
+        if e in ('happy', 'calm', 'hop', 'play', 'stretch'):
+            return 'smile'
+        if e in ('sad', 'annoyed', 'hide'):
+            return 'frown'
+        if e in ('flinch', 'notice', 'peek', 'peekout', 'eat') or self.listening:
+            return 'open'
+        if e in ('groggy', 'ugh'):
+            return 'wavy'
+        if self.mood() == 'fond':
+            return 'smile'
+        return 'flat'
+
+    def size(self):
+        # growth sets size (item 8); full size for now
+        return 1.0
+
+    def base_y(self):
+        # where Mote's bottom sits on the floor
+        return FLOOR_Y
 
 
 def light_schedule():
@@ -1909,6 +2088,38 @@ def voice_schedule():
     return steps
 
 
+SNAP_AREA = Rect(200, 100, 400, 340)   # look mode: the part of the screen to save
+LOOKS = ['shy', 'playful', 'chatty', 'quiet', 'happy', 'calm', 'flinch', 'eat',
+         'ugh', 'sad', 'groggy', 'annoyed', 'asleep', 'blink']
+
+def look_schedule():
+    # each look in turn, with a screenshot (/tmp/mote-look-NN.bmp) after 1.2 s
+    steps = []
+    t = 1
+    for i, name in enumerate(LOOKS):
+        steps.append((t, '', 'look ' + name))
+        steps.append((t + 1.2, '', 'snap %02d-%s' % (i, name)))
+        t += 2
+    steps.append((t, '', 'done'))
+    return steps
+
+
+def show_look(mote, name):
+    # look mode: set one personality, expression or state
+    if mote.state != 'awake':
+        mote.state = 'awake'
+    if name in PERSONALITIES:
+        mote.set_personality(name, 'look mode')
+        mote.set_expr(None)
+    elif name == 'asleep':
+        mote.state, mote.since = 'asleep', now() - 2
+    elif name == 'blink':
+        mote.blink_until = now() + 5
+    else:
+        mote.set_expr(name, 0)
+    mote.trust = 5
+
+
 def mic_schedule():
     # how loud is quiet, talking and a clap here? (names: 'level <what> <secs>')
     return [(0, 'Get ready: stay QUIET', None),
@@ -2016,7 +2227,7 @@ def main():
         if a.isdigit():
             limit = int(a)
         elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
-                   'voice', 'mic'):
+                   'voice', 'mic', 'look'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
     if 'fast' in args:
@@ -2050,11 +2261,15 @@ def main():
     exit_sign = make_exit_sign()
     load_chirps()
     # the outside room is drawn once per darkness level, then only copied
-    rooms = []
+    # so is the inside room (paper and furniture): still things, drawn once
+    rooms, insides = [], []
     for i in range(ROOM_LEVELS):
         room = pygame.Surface((W, H)).convert()
         draw_room(room, i / float(ROOM_LEVELS - 1))
         rooms.append(room)
+        inside = pygame.Surface((W, H)).convert()
+        draw_inside(inside, i / float(ROOM_LEVELS - 1))
+        insides.append(inside)
     mote = Mote()
     touch = Touch()
     log('started, lux=%s, mode %s' % (read_lux(), mode or 'free run'))
@@ -2083,6 +2298,8 @@ def main():
         steps = voice_schedule()
     elif mode == 'mic':
         steps = mic_schedule()
+    elif mode == 'look':
+        steps = look_schedule()
     if steps and limit is None:
         limit = steps[-1][0] + 1
     prompt = ''
@@ -2125,6 +2342,11 @@ def main():
             log('>>> ' + prompt)
             if name:
                 note(name)
+            if name and name.startswith('look '):
+                show_look(mote, name[5:])
+            if name and name.startswith('snap '):
+                pygame.image.save(screen.subsurface(SNAP_AREA), '/home/user/mote/snaps/%s.bmp' % name[5:])
+                log('screenshot %s' % name[5:])
             if name and name.startswith('fake clap'):
                 if name.endswith('fond'):
                     mote.trust = 8                       # fond hides for less
@@ -2165,24 +2387,23 @@ def main():
         if k >= 1:
             scene = ('room', level)
         elif k > 0:
-            scene = ('door', bg, level, k)
+            scene = ('door', level, k)
         else:
-            scene = ('inside', bg)
+            scene = ('inside', level)
         room = rooms[level]
+        inside = insides[level]
 
         def paint(rect):
+            rect = rect.clip(screen.get_rect())
             if k >= 1:
-                rect = rect.clip(screen.get_rect())
                 screen.blit(room, rect, rect)
             else:
-                screen.fill(bg, rect)
+                screen.blit(inside, rect, rect)
 
         debug = '%s  H%d P%d S%d A%d  grow %d  trust %d %s  %s' % (
             mote.personality, mote.need['hunger'].value, mote.need['play'].value,
             mote.need['sleep'].value, mote.need['affection'].value,
             mote.growth, mote.trust, mote.mood(), mote.felt)
-        if not SHOW_DEBUG:
-            debug = ''
         if mote.door:
             debug += '   door open'
         if MIC.started is not None:
@@ -2190,11 +2411,13 @@ def main():
             if mode == 'mic':
                 debug += ', now %d' % MIC.last           # live loudness
         debug += '   mind %s' % MIND.status()
+        if not SHOW_DEBUG:
+            debug = ''
         if scene != last_scene:
             if k >= 1:
                 screen.blit(room, (0, 0))
             else:
-                screen.fill(bg)
+                screen.blit(inside, (0, 0))
                 if k > 0:                                # the door, part open
                     w = int(W * k)
                     r = Rect((W - w) / 2, 0, w, H)
