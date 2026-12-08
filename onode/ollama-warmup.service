@@ -1,0 +1,14 @@
+[Unit]
+Description=Load gemma4:e4b into Ollama after it starts
+After=ollama.service
+Requires=ollama.service
+PartOf=ollama.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+# Wait for the API, then load the model with no prompt; keep_alive -1 keeps it resident.
+ExecStart=/bin/sh -c "for i in $$(seq 120); do curl -sf http://127.0.0.1:11434/api/version >/dev/null && break; sleep 1; done; curl -sf --max-time 540 http://127.0.0.1:11434/api/generate -d '{\"model\":\"gemma4:e4b\",\"keep_alive\":-1}'"
+
+[Install]
+WantedBy=ollama.service

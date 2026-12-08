@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# Node side of the N810's `ask`: reads one question on stdin, streams a plain-text
+# answer from the local Ollama model. No OpenCode, no tools, so replies start in seconds.
+import json
+import sys
+import urllib.request
+
+MODEL = "gemma4:e4b"
+SYSTEM = (
+    "You answer questions shown on a small 800x480 terminal screen. "
+    "Reply in plain text: no markdown, no tables, no bold or headings. "
+    "Keep it to a few sentences unless the question asks for more.\n\n"
+    "The question was typed on a Nokia N810; you run on a cloud server. For anything about "
+    "the Nokia N810, use only these facts and do not invent others:\n"
+    "- Nokia N810 Internet Tablet, announced October 2007, launch price about $479.\n"
+    "- Not a phone: no cellular radio. Goes online over Wi-Fi or a Bluetooth phone.\n"
+    "- OS: Maemo 4 (OS2008, 'Diablo'), a Debian-based Linux.\n"
+    "- CPU: TI OMAP 2420, 400 MHz ARM11. RAM: 128 MB.\n"
+    "- Storage: 2 GB internal, plus a miniSD card slot.\n"
+    "- Screen: 4.1-inch touchscreen, 800x480 pixels, 65,536 colours, with stylus.\n"
+    "- Slide-out QWERTY keyboard.\n"
+    "- Wi-Fi 802.11b/g, Bluetooth 2.0, USB, built-in GPS.\n"
+    "- Front-facing VGA (0.3 MP) webcam for video calls; no rear camera.\n"
+    "- 1500 mAh battery. 128 x 72 x 14 mm, 226 g.\n"
+    "- Came after the N800 (2007) and before the N900 (2009)."
+)
+# The N810 terminal is old; swap common Unicode punctuation for ASCII.
+ASCII = str.maketrans({
+    "‘": "'", "’": "'", "“": '"', "”": '"',
+    "–": "-", "—": "-", "…": "...", " ": " ", "•": "*",
+})
+
+question = sys.stdin.read().strip()
+if not question:
+    print("usage: ask <question>")
+    sys.exit(1)
+
+body = {
+    "model": MODEL,
+    "stream": True,
+    "think": False,
+    "keep_alive": -1,
+    "messages": [
+        {"role": "system", "content": SYSTEM},
+        {"role": "user", "content": question},
+    ],
+}
+req = urllib.request.Request(
+    "http://127.0.0.1:11434/api/chat",
+    data=json.dumps(body).encode(),
+    headers={"Content-Type": "application/json"},
+)
+try:
+    with urllib.request.urlopen(req, timeout=900) as resp:
+        for line in resp:
+            chunk = json.loads(line)
+            if "error" in chunk:
+                print("\nerror: " + chunk["error"])
+                sys.exit(1)
+            sys.stdout.write(chunk.get("message", {}).get("content", "").translate(ASCII))
+            sys.stdout.flush()
+except OSError as e:
+    print("error: cannot reach Ollama on the node (%s)" % e)
+    sys.exit(1)
+print()

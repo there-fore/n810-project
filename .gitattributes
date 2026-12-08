@@ -1,3 +1,5 @@
 *.py text eol=lf
 *.sh text eol=lf
 mote/mote-mind text eol=lf
+n810/** text eol=lf
+onode/** text eol=lf
