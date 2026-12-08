@@ -19,9 +19,121 @@
 #   raw   = log every touch event pygame delivers
 #   secs  = quit after this many seconds (default: run until the top-right
 #           corner is tapped, or Esc / q is pressed)
+#   fast  = rehearsal mode: needs run down 4x faster, naps take 2 s, the
+#           ending comes after 1 sleep (MOTE-REDESIGN.md, ground rule 6)
 import os, sys, time, math, random, array, wave, signal, threading, subprocess, Queue
 import pygame
 from pygame.locals import *
+
+# ===== Showcase settings (MOTE-REDESIGN.md). Tune here, one line each. =====
+CLAP_ON = False            # clap startle: off for the showcase (room chatter)
+VOICE_AFTER_HATCH = False  # listen for speech after hatching: off for the showcase
+MOOD_LINES = False         # say a line when the mood band changes (old demo)
+SHOW_DEBUG = True          # the small status line along the bottom edge
+
+# Needs (Part 4): each 0..NEED_MAX, low at NEED_LOW or below, empty at 0
+NEED_MAX = 10
+NEED_START = 5
+NEED_LOW = 3
+NEED_FULL = 9              # refilling a need at or above this is "too much"
+TOO_MUCH_DROP = 2          # ...which drops that need by this
+# (name, seconds per -1, refill amount, picture in the thought bubble)
+NEEDS = [('hunger', 10.0, 4, 'berry'),
+         ('play', 10.0, 4, 'ball'),
+         ('sleep', 10.0, NEED_MAX, 'moon'),
+         ('affection', 20.0, 1, 'heart')]
+PLAY_SLEEP_COST = 1        # each play also costs this much sleep
+NEED_SPEED = 1.0           # needs run down this many times faster (fast mode: 4)
+
+# Naps, growth and days (Parts 2 and 4)
+NAP_FIRST = 8.0            # s covered (lamp off) for the 1st nap...
+NAP_LATER = 5.0            # ...and for later ones
+NAPS_TO_GROW = 2           # completed naps -> grown, asks to go outside
+GROW_MAX = 10
+
+# Personalities (Part 3a). Colour: pale watercolour tones. Rule tweaks:
+# rate = need -> seconds per -1, refill = need -> refill amount,
+# out_after = needs met before it climbs out of the shell,
+# talk_gap = s between unprompted lines, nap_extra = s added to each nap
+PERSONALITIES = {
+    'shy':     {'color': (170, 184, 200), 'refill': {'affection': 2}, 'out_after': 3},
+    'playful': {'color': (226, 196, 120), 'rate': {'play': 7.0}, 'refill': {'play': 5}},
+    'chatty':  {'color': (222, 170, 176), 'talk_gap': 3.0},
+    'quiet':   {'color': (150, 204, 196), 'rate': {'sleep': 7.0}, 'nap_extra': 2.0},
+}
+PERSONALITY_ORDER = ['shy', 'playful', 'chatty', 'quiet']
+OUT_AFTER = 2              # needs met before it climbs out of the shell
+TALK_GAP = 4.0             # s: unprompted lines at least this far apart
+
+# The event table (ground rule 1). One row per event:
+#   expression and seconds it shows (0 = until changed), chirp, memory text,
+#   say (1 = ask the mind for a line), what happened (for the mind),
+#   fallback line (said when the mind is slow or off).
+# New events are a row here, not new code.
+def ev(expr, secs, chirp, memory, say, what, line):
+    return {'expr': expr, 'secs': secs, 'chirp': chirp, 'memory': memory,
+            'say': say, 'what': what, 'line': line}
+
+EVENT_TABLE = {
+    'low-hunger': ev(None, 0, None, 'felt hungry', 1,
+        'your tummy feels empty. There is a bowl nearby with something small and round in it',
+        "My tummy is empty. Is something in the bowl?"),
+    'low-play': ev(None, 0, None, 'felt wiggly', 1,
+        'you feel wiggly and want to play with the round bouncy thing on the floor',
+        "Something round over there. Can I?"),
+    'low-sleep': ev(None, 0, None, 'felt sleepy', 1,
+        'you feel very tired and wish the tall light would go off so you can sleep',
+        "I'm so sleepy. Can the light go off?"),
+    'low-affection': ev(None, 0, None, 'felt lonely', 1,
+        'you feel lonely and want to be stroked gently',
+        "Will you pet me? Just a little?"),
+    'met-hunger': ev('eat', 1.2, 'crunch', 'ate a berry', 1,
+        'you just ate a crunchy little berry from the bowl',
+        "Crunchy! That was good."),
+    'met-play': ev('play', 1.6, 'boing', 'played with the ball', 1,
+        'you chased the round bouncy thing and batted it back',
+        "Again! The round thing bounces!"),
+    'met-affection': ev(None, 0, None, 'was petted', 1,
+        'you were stroked gently and feel warm',
+        "That's nice. Your touch is warm."),
+    'much-hunger': ev('ugh', 1.5, 'ugh', 'ate too much', 1,
+        'you were given food but you were already full, and it made you feel sick',
+        "Ugh. No more. I'm full."),
+    'much-play': ev('ugh', 1.5, 'ugh', 'played too much', 1,
+        'you were made to play but you were already worn out from playing',
+        "No more ball. I'm tired of it."),
+    'much-affection': ev('ugh', 1.5, 'ugh', 'was smothered', 1,
+        'you were petted far too much and felt squashed',
+        "Too much! I need some space."),
+    'empty-hunger': ev('sad', 2.0, 'whimper', 'was very hungry', 0, '', ''),
+    'empty-play': ev('sad', 2.0, 'whimper', 'was very bored', 0, '', ''),
+    'empty-sleep': ev('sad', 2.0, 'whimper', 'was very tired', 0, '', ''),
+    'empty-affection': ev('sad', 2.0, 'whimper', 'was very lonely', 0, '', ''),
+    'poke': ev('flinch', 0.4, 'eep', 'poked', 0, '', ''),
+    'annoyed': ev('annoyed', 2.0, 'grr', 'poked a lot', 0, '', ''),
+    'hold': ev('calm', 0, 'purr', 'held', 0, '', ''),
+    'out-shell': ev('hop', 1.0, 'wow', 'climbed out of the shell', 1,
+        'you climbed out of your eggshell onto the big floor for the first time',
+        "I'm out! The floor is so big."),
+    'groggy': ev('groggy', 4.0, 'grumble', 'woke up too early', 1,
+        'you were woken up too early and feel groggy and grumpy',
+        "Why is it so dark in here?"),
+    'angry': ev('annoyed', 3.0, 'grr', 'was woken again and again', 1,
+        'you were woken up early again and again and you are cross',
+        "Stop waking me! I'm cross."),
+    'sunrise': ev('stretch', 1.5, 'wake', 'slept and grew', 1,
+        'you slept all night, the sun came up, and you feel bigger',
+        "The sun is back. I feel bigger!"),
+    'ready': ev(None, 0, 'wow', 'wanted to go outside', 1,
+        'you are grown and want to see what is beyond the door at the bottom edge',
+        "What's out there? I think I'm ready."),
+    'not-yet': ev(None, 0, 'peek', 'was too scared to go out', 1,
+        'you peeked outside but felt too small and scared to go',
+        "Not yet. Can I stay a little longer?"),
+    'goodbye': ev('wave', 0, 'say', 'went outside', 1,
+        'you are going out into the big world. Say goodbye, made from the things you remember',
+        "Thank you for the warm things. Bye."),
+}
 
 LUX_PATH = '/sys/devices/platform/i2c_omap.2/i2c-0/0-0029/lux'
 LUX_EVERY = 1 / 3.0        # poll light 3 times a second
@@ -92,6 +204,13 @@ CHIRPS = {
     'peek': [(0.07, 1300, 1500, 0.5, 0), (0.06, 0, 0, 0, 0), (0.08, 1500, 1900, 0.5, 0)],
     'wow':  [(0.3, 700, 1900, 0.6, 0)],
     'say':  [(0.06, 1000, 1300, 0.5, 0), (0.04, 0, 0, 0, 0), (0.08, 1300, 1100, 0.5, 0)],
+    'crunch': [(0.05, 700, 400, 0.7, 70), (0.03, 0, 0, 0, 0), (0.06, 650, 350, 0.7, 70)],
+    'boing': [(0.25, 300, 1000, 0.6, 9)],
+    'ugh':  [(0.3, 480, 260, 0.6, 14)],
+    'grumble': [(0.5, 210, 160, 0.6, 16)],
+    'whimper': [(0.4, 950, 620, 0.4, 6)],
+    'crack': [(0.04, 2600, 1800, 0.6, 0)],
+    'tap':  [(0.05, 1200, 1000, 0.4, 0)],
 }
 
 # The mind: one open `ssh onode2 mote-mind` (Gemma E2B on onode writes the lines)
@@ -99,7 +218,7 @@ MIND_CMD = ['ssh', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', 'onode
 MIND_WAIT = 4.0            # s: no line by then -> the fallback line
 MIND_WAIT_VOICE = 8.0      # s: the same for speech (sending + recognizing + the line)
 VOICE_TRUST = 1            # a reply to a gentle voice
-MIND_GAP = 8.0             # s: unprompted lines at least this far apart
+MIND_GAP = TALK_GAP        # s: unprompted lines at least this far apart (personality may change it)
 MIND_RETRY = 15.0          # s: reconnect this long after the connection drops
 MIND_STALE = 8.0           # s: a wish not sent by then is out of date
 AWAKE_FOR_GOODNIGHT = 20.0 # s awake before covering -> goodnight line
@@ -119,6 +238,63 @@ FALLBACK = {
     'heard': "Your voice is soft. I like it.",
     'heard-nothing': "Hm? Was that a sound?",
 }
+
+def fallback(trig):
+    # the device's own line for a trigger: the event table first
+    row = EVENT_TABLE.get(trig)
+    if row and row['line']:
+        return row['line']
+    return FALLBACK.get(trig, "Hm?")
+
+
+class Need:
+    # one need (hunger, play, sleep, affection): only the numbers differ.
+    # tick() and change() return what crossed: 'low', 'empty' or None
+    def __init__(self, name, every, refill, picture):
+        self.name, self.every, self.amount, self.picture = name, every, refill, picture
+        self.value = NEED_START
+        self.acc = 0.0             # part of the next -1 already run down
+
+    def low(self):
+        return self.value <= NEED_LOW
+
+    def empty(self):
+        return self.value <= 0
+
+    def full(self):
+        return self.value >= NEED_FULL
+
+    def change(self, d):
+        old = self.value
+        self.value = max(0, min(NEED_MAX, self.value + d))
+        if self.value <= 0 < old:
+            return 'empty'
+        if self.value <= NEED_LOW < old:
+            return 'low'
+        return None
+
+    def tick(self, dt):
+        self.acc += dt * NEED_SPEED / self.every
+        out = None
+        while self.acc >= 1:
+            self.acc -= 1
+            out = self.change(-1) or out
+        return out
+
+    def refill(self, amount=None):
+        # returns 'much' (already full: drops instead), 'met-low' or 'met'
+        if self.full():
+            self.change(-TOO_MUCH_DROP)
+            return 'much'
+        was_low = self.low()
+        self.change(amount or self.amount)
+        self.acc = 0.0
+        return was_low and 'met-low' or 'met'
+
+    def __str__(self):
+        return '%s %d' % (self.name, self.value)
+
+
 BUBBLE = (246, 244, 234)
 BUBBLE_EDGE = (120, 110, 100)
 BUBBLE_TEXT = (40, 30, 30)
@@ -165,7 +341,7 @@ EXIT_LINE = (210, 215, 235)
 EXIT_FILL = (70, 82, 112)
 
 T0 = time.time()
-EVENTS = []                # (time, name) for the test summaries
+NOTES = []                # (time, name) for the test summaries
 MIC = None                 # the Mic, once started
 MIND = None                # the Mind, once started
 SOUNDS = {}                # chirp name -> (pygame Sound, seconds)
@@ -179,7 +355,7 @@ def log(msg):
     sys.stdout.flush()
 
 def note(name):
-    EVENTS.append((now(), name))
+    NOTES.append((now(), name))
 
 def read_file(path):
     try:
@@ -789,16 +965,16 @@ class Mind:
                 self.say(FALLBACK['heard-nothing'], trig, 'fallback, heard nothing')
             else:
                 log('mind: %s' % line)
-                self.say(FALLBACK[trig], trig, 'fallback, mind error')
+                self.say(fallback(trig), trig, 'fallback, mind error')
         if self.asked and t - self.asked[2] >= self.asked[3]:
             n, trig, t0, wait = self.asked
             self.asked = None
             if trig == 'heard':
                 mote.feel_heard(None)
             if n is None:
-                self.say(FALLBACK[trig], trig, 'fallback, no mind')
+                self.say(fallback(trig), trig, 'fallback, no mind')
             else:
-                self.say(FALLBACK[trig], trig, 'fallback, no line in %.0f s' % wait)
+                self.say(fallback(trig), trig, 'fallback, no line in %.0f s' % wait)
         if self.said and t >= self.said[2]:
             self.said = None
         if mote.voice is not None and not self.asked:
@@ -972,6 +1148,103 @@ class Mote:
         self.listening = False     # someone is talking: ripples
         self.listen_since = 0.0
         self.voice = None          # a recording for the mind to answer
+        self.life = []             # every memory since hatching (for the goodbye)
+        self.growth = 0
+        self.day = 1
+        self.naps = 0
+        self.met = 0               # needs met so far (to come out of the shell)
+        self.ever_empty = False    # the assessment flag (Part 4)
+        self.needs = [Need(*row) for row in NEEDS]
+        self.need = dict([(n.name, n) for n in self.needs])
+        self.empty_acc = 0.0       # s a need has stayed empty (growth -1 per 10 s)
+        self.set_personality(random.choice(PERSONALITY_ORDER), 'random for now')
+
+    def set_personality(self, name, why):
+        # colour and rule tweaks (Part 3a)
+        global MIND_GAP
+        p = PERSONALITIES[name]
+        self.personality = name
+        self.base_color = p['color']
+        for n in self.needs:
+            row = [r for r in NEEDS if r[0] == n.name][0]
+            n.every = p.get('rate', {}).get(n.name, row[1])
+            n.amount = p.get('refill', {}).get(n.name, row[2])
+        self.out_after = p.get('out_after', OUT_AFTER)
+        self.nap_extra = p.get('nap_extra', 0.0)
+        MIND_GAP = p.get('talk_gap', TALK_GAP)
+        log('personality: %s (%s)' % (name, why))
+        note('personality ' + name)
+
+    def lowest_need(self):
+        # the low need with the lowest value (table order breaks ties), or None
+        low = [n for n in self.needs if n.low()]
+        if not low:
+            return None
+        low.sort(lambda a, b: cmp(a.value, b.value))
+        return low[0]
+
+    def needs_text(self):
+        return ','.join(['%s:%d' % (n.name, n.value) for n in self.needs])
+
+    def grow(self, d, why):
+        old = self.growth
+        self.growth = max(0, min(GROW_MAX, self.growth + d))
+        if self.growth != old:
+            log('growth %d -> %d (%s)' % (old, self.growth, why))
+            note('growth %d' % self.growth)
+
+    def event(self, name):
+        # one row of the event table: expression, chirp, memory, mind line
+        row = EVENT_TABLE[name]
+        log('event %s' % name)
+        note('event ' + name)
+        if row['expr']:
+            self.set_expr(row['expr'], row['secs'])
+        if row['chirp']:
+            chirp(row['chirp'])
+        if row['memory']:
+            self.remember(row['memory'])
+        if row['say']:
+            self.want(name)
+
+    def feed_need(self, name, amount=None):
+        # refill one need; runs the met / too-much events. Returns the result
+        n = self.need[name]
+        got = n.refill(amount)
+        log('need %s: %s -> %d' % (name, got, n.value))
+        if got == 'much':
+            self.event('much-' + name)
+            self.grow(-1, 'too much ' + name)
+        else:
+            self.met += 1
+            if got == 'met-low':
+                self.grow(1, name + ' met while low')
+            if 'met-' + name in EVENT_TABLE:
+                self.event('met-' + name)
+        return got
+
+    def tick_needs(self, dt):
+        if self.state in ('asleep', 'waking'):
+            return
+        for n in self.needs:
+            crossed = n.tick(dt)
+            if crossed:
+                log('need %s %s (%s)' % (n.name, crossed, self.needs_text()))
+            if crossed == 'low':
+                self.event('low-' + n.name)
+            elif crossed == 'empty':
+                self.event('empty-' + n.name)
+                self.grow(-1, n.name + ' empty')
+                if not self.ever_empty:
+                    self.ever_empty = True
+                    log('assessment: a need went empty (not-yet ending)')
+        if [n for n in self.needs if n.empty()]:
+            self.empty_acc += dt * NEED_SPEED
+            if self.empty_acc >= 10.0:
+                self.empty_acc -= 10.0
+                self.grow(-1, 'a need stayed empty')
+        else:
+            self.empty_acc = 0.0
 
     def mood(self):
         for top, name in MOODS:
@@ -985,7 +1258,7 @@ class Mote:
         msg = 'trust %d -> %d (%s)' % (old, self.trust, why)
         if self.mood() != old_mood:
             msg += ', mood %s -> %s' % (old_mood, self.mood())
-            if say:
+            if say and MOOD_LINES:
                 self.want('mood-' + self.mood())
         log(msg)
         note('trust %d' % self.trust)
@@ -1034,6 +1307,7 @@ class Mote:
 
     def remember(self, text):
         self.memories = (self.memories + [(now(), text)])[-MEMORIES:]
+        self.life.append((now(), text))
         log('memory: %s (%d kept)' % (text, len(self.memories)))
 
     def feel_slide(self, state, first=False):
@@ -1148,6 +1422,9 @@ class Mote:
             note('loud, not a clap')
             return
         log('clap %d (baseline %d)' % (level, base))
+        if not CLAP_ON and level:          # level 0 = a staged fright (show mode)
+            log('clap ignored (CLAP_ON is off)')
+            return
         if self.state not in ('awake', 'waking'):
             # asleep (or dozing off): it stirs and rolls over, stays asleep
             self.stir_since = t
@@ -1227,25 +1504,20 @@ class Mote:
             self.pokes = [p for p in self.pokes if t - p < POKES_WITHIN] + [t]
             if len(self.pokes) >= POKES_ANNOY:
                 self.pokes = []
-                self.set_expr('annoyed', 2.0)
                 self.felt = 'poked a lot'
                 note('touch annoyed')
+                self.event('annoyed')
                 self.change_trust(-1, 'poked a lot')
-                self.remember('poked a lot')
-                chirp('grr')
             elif self.expr != 'annoyed':
-                self.set_expr('flinch', 0.4)
-                self.remember('poked')
-                chirp('eep')
+                self.event('poke')
         elif name == 'pet':
             if self.expr != 'happy':
                 chirp('purr')
             self.set_expr('happy')
         elif name == 'hold':
-            self.set_expr('calm')
-            chirp('purr')
-            self.remember('held')
+            self.event('hold')
             self.change_trust(1, 'held')
+            self.feed_need('affection')
         elif name == 'up':
             self.finger = None
             if self.expr == 'happy':
@@ -1260,6 +1532,7 @@ class Mote:
         self.last_t = t
         if self.state == 'waking' and t - self.since >= WAKE_ANIM:
             self.set_state('awake', '')
+        self.tick_needs(dt)
         if self.state == 'awake' and t >= self.next_blink:
             self.blink_until = t + 0.15
             self.next_blink = t + random.uniform(2.5, 6.0)
@@ -1285,9 +1558,9 @@ class Mote:
             if self.pet_px >= PET_PX and self.pet_gain < PET_MAX:
                 self.pet_px -= PET_PX
                 self.pet_gain += 1
-                if self.pet_gain == 1:
-                    self.remember('petted')      # once per petting session
                 self.change_trust(1, 'petted')
+                if self.pet_gain == 1:           # once per petting session
+                    self.feed_need('affection')
         # size and place follow the mood; fond Mote follows your finger
         target = MOOD_SCALE[self.mood()]
         self.scale += (target - self.scale) * min(1.0, dt * 3)
@@ -1651,7 +1924,7 @@ def mic_schedule():
 
 def mic_summary():
     log('--- mic summary (loudness per 100 ms slice) ---')
-    for t0, name in EVENTS:
+    for t0, name in NOTES:
         if not name.startswith('level '):
             continue
         what, secs = name.split()[1:]
@@ -1668,12 +1941,12 @@ def mic_summary():
 
 def tries_summary(mote, what):
     log('--- %s summary (seconds after each prompt) ---' % what)
-    marks = [i for i in range(len(EVENTS))
-             if EVENTS[i][1].startswith('try ') or EVENTS[i][1] == 'done']
+    marks = [i for i in range(len(NOTES))
+             if NOTES[i][1].startswith('try ') or NOTES[i][1] == 'done']
     for a, b in zip(marks, marks[1:]):
-        t0 = EVENTS[a][0]
-        got = ['%s +%.1f' % (n, t - t0) for t, n in EVENTS[a + 1:b]]
-        log('%s\n         %s' % (EVENTS[a][1][4:], ', '.join(got) or 'nothing'))
+        t0 = NOTES[a][0]
+        got = ['%s +%.1f' % (n, t - t0) for t, n in NOTES[a + 1:b]]
+        log('%s\n         %s' % (NOTES[a][1][4:], ', '.join(got) or 'nothing'))
     log('trust now %d (%s); memories: %s' % (mote.trust, mote.mood(),
         '; '.join([m for _, m in mote.memories]) or 'none'))
     if MIC:
@@ -1684,14 +1957,14 @@ def tries_summary(mote, what):
 def light_summary():
     log('--- summary (seconds after each prompt) ---')
     rounds = 0
-    for i in range(len(EVENTS)):
-        t, name = EVENTS[i]
+    for i in range(len(NOTES)):
+        t, name = NOTES[i]
         if name not in ('cover', 'uncover'):
             continue
         if name == 'cover':
             rounds += 1
         found = {}
-        for t2, n2 in EVENTS[i + 1:]:
+        for t2, n2 in NOTES[i + 1:]:
             if n2 in ('cover', 'uncover', 'done'):
                 break
             if n2 not in found:
@@ -1706,16 +1979,16 @@ def light_summary():
 
 def touch_summary(touch, mote):
     log('--- touch summary ---')
-    marks = [i for i in range(len(EVENTS))
-             if EVENTS[i][1].startswith('try ') or EVENTS[i][1] == 'done']
+    marks = [i for i in range(len(NOTES))
+             if NOTES[i][1].startswith('try ') or NOTES[i][1] == 'done']
     for a, b in zip(marks, marks[1:]):
         felt, trust = [], ''
-        for t, n in EVENTS[a + 1:b]:
+        for t, n in NOTES[a + 1:b]:
             if n.startswith('touch '):
                 felt.append(n[6:])
             elif n.startswith('trust '):
                 trust = n
-        log('%-42s felt: %s  %s' % (EVENTS[a][1][4:], ', '.join(felt) or 'nothing', trust))
+        log('%-42s felt: %s  %s' % (NOTES[a][1][4:], ', '.join(felt) or 'nothing', trust))
     log('finger down %d times, %d dropouts joined; trust now %d (%s)' % (
         touch.downs, touch.dropouts, mote.trust, mote.mood()))
 
@@ -1723,6 +1996,15 @@ def fmt(x):
     if x is None:
         return 'never'
     return '%.1f s' % x
+
+
+def set_fast():
+    # rehearsal mode (ground rule 6)
+    global NEED_SPEED, NAP_FIRST, NAP_LATER, NAPS_TO_GROW
+    NEED_SPEED = 4.0
+    NAP_FIRST = NAP_LATER = 2.0
+    NAPS_TO_GROW = 1
+    log('fast mode: needs x4, naps 2 s, grown after 1 sleep')
 
 
 def main():
@@ -1737,12 +2019,18 @@ def main():
                    'voice', 'mic'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
+    if 'fast' in args:
+        set_fast()
 
-    # the mic takes about half a second to start, so it starts first
+    # the mic takes about half a second to start, so it starts first. With
+    # claps and listening off it isn't needed (it costs ~17% of the processor)
     MIC = Mic(mode in ('clap', 'hide', 'voice'))
     if mode == 'mic':
         MIC.levels = []
-    MIC.start()
+    if CLAP_ON or VOICE_AFTER_HATCH or mode in ('clap', 'hide', 'voice', 'mic'):
+        MIC.start()
+    else:
+        log('mic off (no claps or listening)')
     # so does the mind's SSH connection (about 3 s)
     MIND = Mind('nomind' not in args)
     if MIND.enabled:
@@ -1853,7 +2141,7 @@ def main():
             last_lux = lux
             mote.feel_light(lux)
         # it listens only while awake, not hiding, and not waiting on the mind
-        MIC.can_listen = (mote.state == 'awake' and mote.expr != 'hide'
+        MIC.can_listen = (VOICE_AFTER_HATCH and mote.state == 'awake' and mote.expr != 'hide'
                           and not MIND.asked)
         for name, level, base, pcm in MIC.take():
             if name == 'chunk':
@@ -1889,7 +2177,12 @@ def main():
             else:
                 screen.fill(bg, rect)
 
-        debug = 'trust %d  %s   felt: %s' % (mote.trust, mote.mood(), mote.felt)
+        debug = '%s  H%d P%d S%d A%d  grow %d  trust %d %s  %s' % (
+            mote.personality, mote.need['hunger'].value, mote.need['play'].value,
+            mote.need['sleep'].value, mote.need['affection'].value,
+            mote.growth, mote.trust, mote.mood(), mote.felt)
+        if not SHOW_DEBUG:
+            debug = ''
         if mote.door:
             debug += '   door open'
         if MIC.started is not None:
@@ -1946,7 +2239,7 @@ def main():
             if dirty is not None:
                 paint(DEBUG_AREA)
                 dirty.append(DEBUG_AREA)
-            if SMALL:
+            if SMALL and debug:
                 screen.blit(SMALL.render(debug, 1, DIM_TEXT), (20, H - 32))
         # the exit sign goes on top of everything; any repaint that reached
         # it is already in the update list, so it needs no update of its own
