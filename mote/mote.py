@@ -224,7 +224,8 @@ MIND_STALE = 8.0           # s: a wish not sent by then is out of date
 AWAKE_FOR_GOODNIGHT = 20.0 # s awake before covering -> goodnight line
 SAY_TIME = 4.0             # s a line stays up...
 SAY_PER_CHAR = 0.1         # ...plus this per character
-SAY_WIDTH = 460            # px: lines wrap at this width
+SAY_WIDTH = 330            # px: lines wrap at this width
+SAY_RIGHT = 40             # px: the speech bubble ends this far right of Mote's middle
 # fallback lines, so the whole script works without onode
 FALLBACK = {
     'wake': "Oh! The dark is gone.",
@@ -409,6 +410,33 @@ def mix(a, b, k):
 
 FLOOR_Y = 418              # Mote's bottom sits here
 FLOOR_TOP = 330            # the floor band starts here
+# The room (Part 1): flat, muted, no outlines
+FLOOR_COLOR = (234, 206, 184)   # peach floor band
+FLOOR_SHADOW = (218, 186, 164)
+WINDOW = Rect(46, 42, 176, 136) # top left
+SKY_DAY = (196, 218, 226)
+SKY_NIGHT = (58, 66, 108)
+SUN_COLOR = (246, 222, 150)
+CLOUD_COLOR = (246, 244, 238)
+SILL_COLOR = (214, 200, 182)
+LAMP_X = 736               # floor lamp, right side
+LAMP_TOP = 120
+LAMP_POLE = (150, 134, 122)
+LAMP_SHADE = (244, 218, 142)
+BOWL_X = 120               # food bowl, bottom left (terracotta)
+BOWL_COLOR = (198, 122, 96)
+BERRY = (148, 68, 98)
+LEAF_COLOR = (120, 160, 110)
+BALL_X = 610               # ball, bottom right (mustard, white stripe)
+BALL_D = 58
+BALL_COLOR = (214, 172, 80)
+MOON_COLOR = (244, 232, 176)
+PROP_MARGIN = 30           # px added around the bowl and ball for taps
+BOWL_BOUNCE = 0.35         # s: the bowl bounces...
+BERRY_ROLL = 0.8           # ...and the berry takes this long to reach Mote
+BALL_OUT = 0.7             # s: the ball bounces over to Mote...
+BALL_BACK = 0.8            # ...and back after Mote bats it
+NEED_PICTURE = 60          # px: the picture in the thought bubble
 BLOB_LOOP = 20.0           # s: the wobble repeats after this...
 BLOB_FRAMES = 100          # ...in this many shapes, worked out once at start
 _BLOBS = {}
@@ -463,8 +491,191 @@ def paint_paper(surf, dark):
 
 
 def draw_inside(surf, dark):
-    # the room Mote lives in, drawn once per darkness level
+    # the room Mote lives in, drawn once per darkness level: paper wall, a
+    # peach floor band, the window and the lamp. (The bowl and the ball move,
+    # so they are drawn as props, not here.)
     paint_paper(surf, dark)
+    k = dark * DUSK_MIX
+    def c(col):
+        return mix(col, DUSK, k)
+    pygame.draw.rect(surf, c(FLOOR_COLOR), Rect(0, FLOOR_TOP, W, H - FLOOR_TOP))
+    pygame.draw.rect(surf, c(mix(FLOOR_COLOR, PAPER, 0.5)), Rect(0, FLOOR_TOP, W, 5))
+    # window, top left: sky (darker at night), cross bars, a sill
+    win = WINDOW
+    pygame.draw.rect(surf, mix(SKY_DAY, SKY_NIGHT, dark), win)
+    if dark < 0.5:
+        pygame.draw.circle(surf, c(SUN_COLOR), (win.right - 40, win.top + 36), 16)
+        for dx, dy, r in ((36, 92, 12), (52, 86, 15), (70, 93, 11)):
+            pygame.draw.circle(surf, c(CLOUD_COLOR), (win.left + dx, win.top + dy), r)
+    pygame.draw.line(surf, c(PAPER), (win.centerx, win.top), (win.centerx, win.bottom), 6)
+    pygame.draw.line(surf, c(PAPER), (win.left, win.centery), (win.right, win.centery), 6)
+    pygame.draw.rect(surf, c(SILL_COLOR), Rect(win.left - 10, win.bottom, win.width + 20, 8))
+    # floor lamp, right: a thin pole, a small foot, a soft yellow shade
+    lx = LAMP_X
+    pygame.draw.line(surf, c(LAMP_POLE), (lx, LAMP_TOP + 30), (lx, FLOOR_Y - 4), 3)
+    pygame.draw.ellipse(surf, c(LAMP_POLE), Rect(lx - 22, FLOOR_Y - 8, 44, 10))
+    pygame.draw.polygon(surf, c(LAMP_SHADE), [(lx - 34, LAMP_TOP + 34), (lx + 34, LAMP_TOP + 34),
+                                               (lx + 20, LAMP_TOP), (lx - 20, LAMP_TOP)])
+
+
+# The pictures (ground rule 3): each one function, used in the room and in
+# the thought bubble. d = about how wide; k = how dark (0..1)
+def draw_berry(surf, x, y, d, k=0.0):
+    r = max(3, d / 2)
+    pygame.draw.circle(surf, mix(BERRY, DUSK, k), (x, y), r)
+    pygame.draw.circle(surf, mix(mix(BERRY, (255, 255, 255), 0.35), DUSK, k),
+                       (x - r / 3, y - r / 3), max(1, r / 3))
+    pygame.draw.ellipse(surf, mix(LEAF_COLOR, DUSK, k), Rect(x, y - r - r / 2, r, r / 2 + 1))
+
+
+def draw_ball(surf, x, y, d, angle=0.6, k=0.0):
+    r = max(4, d / 2)
+    pygame.draw.circle(surf, mix(BALL_COLOR, DUSK, k), (x, y), r)
+    dx, dy = math.cos(angle) * r * 0.8, math.sin(angle) * r * 0.8
+    pygame.draw.line(surf, mix(mix(BALL_COLOR, (255, 255, 255), 0.75), DUSK, k),
+                     (int(x - dx), int(y - dy)), (int(x + dx), int(y + dy)), max(2, r / 3))
+
+
+def draw_moon(surf, x, y, d, bg, k=0.0):
+    r = max(4, d / 2)
+    pygame.draw.circle(surf, mix(MOON_COLOR, DUSK, k * 0.3), (x, y), r)
+    pygame.draw.circle(surf, bg, (x + r * 45 / 100, y - r * 20 / 100), r * 85 / 100)
+
+
+def draw_picture(name, surf, x, y, d, bg, k=0.0):
+    if name == 'berry':
+        draw_berry(surf, x, y, d, k)
+    elif name == 'ball':
+        draw_ball(surf, x, y, d, 0.6, k)
+    elif name == 'moon':
+        draw_moon(surf, x, y, d, bg, k)
+    elif name == 'heart':
+        draw_heart(surf, x, y - d / 6, d / 2, mix(HEART, DUSK, k))
+
+
+class Bowl:
+    # bottom left. Tap: it bounces and a berry rolls to Mote
+    def __init__(self):
+        self.x, self.y = BOWL_X, FLOOR_Y
+        self.t0 = -10.0            # when it was last tapped
+        self.berry = None          # (start x, end x) of the rolling berry
+        self.arrived = True
+
+    def rect(self):
+        return Rect(self.x - 60, self.y - 60, 120, 70)
+
+    def hit(self, pos):
+        return self.rect().inflate(2 * PROP_MARGIN, 2 * PROP_MARGIN).collidepoint(pos)
+
+    def busy(self, t):
+        return t - self.t0 < BOWL_BOUNCE or not self.arrived
+
+    def tap(self, t, mote, feed):
+        if self.busy(t):
+            return
+        self.t0 = t
+        chirp('tap')
+        log('tap bowl')
+        note('tap bowl')
+        if feed:
+            self.berry = (self.x + 20, int(mote.x - mote.body.width / 2 - 8))
+            self.arrived = False
+
+    def tick(self, t):
+        # returns 'berry' once, when the berry reaches Mote
+        if not self.arrived and t - self.t0 >= BERRY_ROLL:
+            self.arrived = True
+            self.berry = None
+            return 'berry'
+        return None
+
+    def draw(self, screen, t, k):
+        bounce = 0
+        dt = t - self.t0
+        if dt < BOWL_BOUNCE:
+            bounce = int(math.sin(dt / BOWL_BOUNCE * math.pi) * 10)
+        x, y = self.x, self.y - bounce
+        pygame.draw.ellipse(screen, mix(FLOOR_SHADOW, DUSK, k * DUSK_MIX), Rect(x - 50, self.y - 7, 100, 14))
+        for bx, by in ((-16, -34), (2, -38), (18, -33)):          # berries in it
+            draw_berry(screen, x + bx, y + by, 16, k * DUSK_MIX)
+        pygame.draw.polygon(screen, mix(BOWL_COLOR, DUSK, k * DUSK_MIX),
+            [(x - 52, y - 34), (x + 52, y - 34), (x + 34, y - 2), (x - 34, y - 2)])
+        pygame.draw.rect(screen, mix(mix(BOWL_COLOR, (255, 255, 255), 0.2), DUSK, k * DUSK_MIX),
+                         Rect(x - 52, y - 36, 104, 6))
+        area = self.rect()
+        if self.berry:
+            a = min(1.0, dt / BERRY_ROLL)
+            bx = int(self.berry[0] + (self.berry[1] - self.berry[0]) * a)
+            by = FLOOR_Y - 12 - int(abs(math.sin(a * math.pi * 2)) * 14 * (1 - a))
+            draw_berry(screen, bx, by, 22, k * DUSK_MIX)
+            area = area.union(Rect(bx - 16, by - 22, 32, 40))
+        return area
+
+
+class Ball:
+    # bottom right. Tap: it bounces over to Mote, Mote bats it back
+    def __init__(self):
+        self.home = BALL_X
+        self.x, self.y = float(BALL_X), FLOOR_Y - BALL_D / 2
+        self.angle = 0.6
+        self.t0 = -10.0
+        self.to = BALL_X           # where it rolls to
+        self.hit_done = True
+
+    def rect(self):
+        # the ball and its shadow on the floor, however high it bounces
+        r = BALL_D / 2 + 4
+        top = int(self.y) - r
+        return Rect(int(self.x) - r, top, 2 * r, FLOOR_Y + 9 - top)
+
+    def hit(self, pos):
+        r = BALL_D / 2 + PROP_MARGIN
+        return dist(pos, (self.x, self.y)) < r
+
+    def busy(self, t):
+        return t - self.t0 < BALL_OUT + BALL_BACK
+
+    def tap(self, t, mote, play):
+        if self.busy(t):
+            return
+        self.t0 = t
+        chirp('tap')
+        log('tap ball')
+        note('tap ball')
+        self.to = self.home
+        if play:
+            self.to = int(mote.reach_x + mote.body.width / 2 + BALL_D / 2 + 4)
+        self.hit_done = False
+
+    def tick(self, t):
+        # moves the ball; returns 'ball' once, when it reaches Mote
+        dt = t - self.t0
+        old = self.x
+        out = None
+        if dt < BALL_OUT:
+            a = dt / BALL_OUT
+            self.x = self.home + (self.to - self.home) * a
+            hop = abs(math.sin(a * math.pi * 2)) * 30 * (1 - a * 0.5)
+        elif dt < BALL_OUT + BALL_BACK:
+            if not self.hit_done:
+                self.hit_done = True
+                if self.to != self.home:
+                    out = 'ball'
+            a = (dt - BALL_OUT) / BALL_BACK
+            self.x = self.to + (self.home - self.to) * a
+            hop = abs(math.sin(a * math.pi * 2)) * 24 * (1 - a)
+        else:
+            self.x, hop = float(self.home), 0
+        self.y = FLOOR_Y - BALL_D / 2 - hop
+        self.angle += (self.x - old) / (BALL_D / 2.0)            # it rolls
+        return out
+
+    def draw(self, screen, t, k):
+        sw = BALL_D - int((FLOOR_Y - BALL_D / 2 - self.y) / 2)
+        pygame.draw.ellipse(screen, mix(FLOOR_SHADOW, DUSK, k * DUSK_MIX),
+                            Rect(int(self.x) - sw / 2, FLOOR_Y - 6, sw, 12))
+        draw_ball(screen, int(self.x), int(self.y), BALL_D, self.angle, k * DUSK_MIX)
+        return self.rect()
 
 
 def draw_heart(screen, x, y, s, color):
@@ -503,7 +714,7 @@ def make_exit_sign():
     pygame.draw.line(s, EXIT_LINE, (cx - d, cy - d), (cx + d, cy + d), 4)
     pygame.draw.line(s, EXIT_LINE, (cx - d, cy + d), (cx + d, cy - d), 4)
     try:
-        img = pygame.font.Font(None, 22).render('exit', 1, EXIT_LINE)
+        img = pygame.font.Font(None, 22).render('exit', 1, EXIT_LINE, PAPER)
         s.blit(img, (cx - img.get_width() / 2, cy + r + 3))
     except Exception:
         pass
@@ -1141,12 +1352,22 @@ def wrap(text, font, width):
 
 BUBBLE_KEY = (255, 0, 255)  # see-through colour of a bubble image
 
-def bubble_key(mind):
-    # what the bubble shows; it is only redrawn when this changes
+def say_key(mind):
+    # what the speech bubble shows; it is only redrawn when this changes
     if mind.said:
         return ('say', mind.said[0])
+    return None
+
+
+def think_key(mind, mote):
+    # the thought bubble: dots while the mind thinks, else the picture of
+    # the lowest need (when one is low)
     if mind.asked:
         return ('think', int(now() * 3) % 3)             # the dots take turns
+    if mote.state == 'awake' and not mote.door:
+        n = mote.lowest_need()
+        if n:
+            return ('need', n.picture)
     return None
 
 
@@ -1165,7 +1386,7 @@ def make_bubble(key, mote, where):
     # draws a bubble once into its own image: returns (rect on screen, image).
     # where = (x, top of Mote) when the bubble first appeared; it stays there.
     # Soft white shapes with a faint shadow, no outlines (Part 1).
-    mx, top = where
+    mx, top, right = where
     sh = 3                                               # shadow offset
     if key[0] == 'say':
         lines = [SAY_FONT.render(l, 1, BUBBLE_TEXT, BUBBLE)
@@ -1174,8 +1395,9 @@ def make_bubble(key, mote, where):
         w = max([l.get_width() for l in lines]) + 40
         h = lh * len(lines) + 26
         tail = 26                                        # clear of Mote's head
-        x = max(10, min(W - w - 10 - sh, mx - w / 2))
-        y = max(10, top - 30 - tail - h)
+        # above Mote, kept left of the thought bubble
+        x = max(10, min(mx + SAY_RIGHT - w, mx - w / 2))
+        y = max(10, top - 24 - tail - h)
         img = pygame.Surface((w + sh, h + tail + sh)).convert()
         img.fill(BUBBLE_KEY)
         tx = max(26, min(w - 26, mx - x))                # tail, pointing at Mote
@@ -1186,19 +1408,22 @@ def make_bubble(key, mote, where):
         for i, l in enumerate(lines):
             img.blit(l, (20, 13 + i * lh))
     else:
-        img = pygame.Surface((124, 112)).convert()
+        # up and to the right of Mote, trailing small circles toward it
+        img = pygame.Surface((140, 128)).convert()
         img.fill(BUBBLE_KEY)
         for off, col in ((sh, BUBBLE_SHADOW), (0, BUBBLE)):
-            for r, cx, cy in ((6, 14, 102), (10, 28, 84)):   # trail toward Mote
+            for r, cx, cy in ((7, 14, 116), (11, 30, 96)):   # trail toward Mote
                 pygame.draw.circle(img, col, (cx + off, cy + off), r)
-            pygame.draw.ellipse(img, col, Rect(6 + off, 4 + off, 112, 66))
+            pygame.draw.ellipse(img, col, Rect(8 + off, 2 + off, 128, 84))
         if key[0] == 'think':
             for i in range(3):
                 on = key[1] == i
                 pygame.draw.circle(img, on and BUBBLE_TEXT or BUBBLE_DOT,
-                                   (38 + 24 * i, 37), on and 7 or 5)
-        x = min(W - 128, mx + 80)
-        y = max(10, top - 118)
+                                   (48 + 24 * i, 44), on and 7 or 5)
+        else:
+            draw_picture(key[1], img, 72, 46, NEED_PICTURE, BUBBLE)
+        x = max(10, min(W - 150, right - 8))
+        y = max(10, top - 112)
     img.set_colorkey(BUBBLE_KEY)
     return Rect((x, y), img.get_size()), img
 
@@ -1256,6 +1481,7 @@ class Mote:
         self.blots = [(random.uniform(-0.6, 1.8), random.uniform(0.7, 0.8),
                        random.uniform(6, 11)) for i in range(3)]
         self.glance = (0, 0)       # eyes slide a few px now and then
+        self.reach_x, self.reach_until = 0, 0.0   # moves toward the ball
         self.next_glance = now() + 3
         self.set_personality(random.choice(PERSONALITY_ORDER), 'random for now')
 
@@ -1322,6 +1548,29 @@ class Mote:
             if 'met-' + name in EVENT_TABLE:
                 self.event('met-' + name)
         return got
+
+    def can_eat(self):
+        return self.state == 'awake' and self.expr not in ('hide',)
+
+    def feel_prop(self, name, ball=None):
+        # a prop reached Mote: 'berry' from the bowl, 'ball' to bat back
+        if not self.can_eat():
+            log('%s reached Mote while %s: ignored' % (name, self.state))
+            return
+        if name == 'berry':
+            self.feed_need('hunger')
+        elif name == 'ball':
+            got = self.feed_need('play')
+            if got != 'much':
+                crossed = self.need['sleep'].change(-PLAY_SLEEP_COST)
+                log('play cost sleep: %s' % self.need['sleep'])
+                if crossed:
+                    self.event('%s-sleep' % crossed)
+
+    def chase(self, ball_x):
+        # the ball is coming: lean and hop a little toward it
+        self.reach_x = max(W / 2, min(ball_x - 120, W / 2 + 50))
+        self.reach_until = now() + BALL_OUT + 0.5
 
     def tick_needs(self, dt):
         if self.state in ('asleep', 'waking'):
@@ -1670,6 +1919,8 @@ class Mote:
         tx = W / 2
         if self.mood() == 'fond' and self.finger:
             tx = max(250, min(W - 250, self.finger[0]))
+        if t < self.reach_until:                     # hops after the ball
+            tx = self.reach_x
         step = 200 * dt
         self.x += max(-step, min(step, tx - self.x))
 
@@ -1787,7 +2038,7 @@ class Mote:
         # soft shadow on the floor, smaller while hopping
         sw = int(bw * 0.8 * (1 - min(0.4, hop / 60.0)))
         shadow = Rect(cx - sw / 2, base - 6, sw, 14)
-        pygame.draw.ellipse(screen, mix(SHADOW, DUSK, self.darkness() * DUSK_MIX), shadow)
+        pygame.draw.ellipse(screen, mix(FLOOR_SHADOW, DUSK, self.darkness() * DUSK_MIX), shadow)
         # the body: a wobbly watercolour blob, a lighter wash, a few blots
         cy = body.centery
         pygame.draw.polygon(screen, color, blob(cx, cy, bw / 2, bh / 2, t, self.seed))
@@ -2104,6 +2355,24 @@ def look_schedule():
     return steps
 
 
+def room_schedule():
+    # the room with fake taps: bowl, ball, too much, and each need picture
+    # (screenshots of the whole screen in /home/user/mote/snaps)
+    return [(2, '', 'needs 6 6 6 6'), (2.5, '', 'snapfull 00-room'),
+            (3, '', 'tapat %d %d' % (BOWL_X, FLOOR_Y - 20)),
+            (3.4, '', 'snapfull 01-berry'), (4.1, '', 'snapfull 02-eat'),
+            (6, '', 'tapat %d %d' % (BALL_X, FLOOR_Y - 20)),
+            (6.4, '', 'snapfull 03-ball'), (6.9, '', 'snapfull 04-bat'),
+            (7.6, '', 'snapfull 05-back'),
+            (9, '', 'needs 9 6 6 6'), (9.2, '', 'tapat %d %d' % (BOWL_X, FLOOR_Y - 20)),
+            (10.4, '', 'snapfull 06-toomuch'),
+            (13, '', 'needs 2 6 6 6'), (13.5, '', 'snapfull 07-hungry'),
+            (19, '', 'needs 6 2 6 6'), (19.5, '', 'snapfull 08-wiggly'),
+            (25, '', 'needs 6 6 2 6'), (25.5, '', 'snapfull 09-sleepy'),
+            (31, '', 'needs 6 6 6 1'), (31.5, '', 'snapfull 10-lonely'),
+            (36, '', 'done')]
+
+
 def show_look(mote, name):
     # look mode: set one personality, expression or state
     if mote.state != 'awake':
@@ -2227,7 +2496,7 @@ def main():
         if a.isdigit():
             limit = int(a)
         elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
-                   'voice', 'mic', 'look'):
+                   'voice', 'mic', 'look', 'room'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
     if 'fast' in args:
@@ -2300,12 +2569,18 @@ def main():
         steps = mic_schedule()
     elif mode == 'look':
         steps = look_schedule()
+    elif mode == 'room':
+        steps = room_schedule()
     if steps and limit is None:
         limit = steps[-1][0] + 1
     prompt = ''
     next_lux = next_slide = 0
     last_lux = last_scene = last_prompt = last_debug = last_area = None
-    bubble = where = bubble_shown = None   # (rect, image), where it sits, its key
+    # two bubbles: what Mote says, and what it thinks (dots or a need picture)
+    bubbles, wheres, shown = [None, None], [None, None], [None, None]
+    last_sprites = []
+    bowl, ball = Bowl(), Ball()
+    props = [bowl, ball]
     frames, fps_t0, cpu0 = 0, now(), time.clock()
     running = True
     while running:
@@ -2325,6 +2600,16 @@ def main():
             elif ev.type == MOUSEBUTTONDOWN:
                 if QUIT_BOX.collidepoint(ev.pos):
                     running = False
+                elif mote.door_k() == 0 and not (mote.body and mote.body.collidepoint(ev.pos)) \
+                        and (bowl.hit(ev.pos) or ball.hit(ev.pos)):
+                    # a thing in the room: the bowl feeds, the ball plays
+                    ok = mote.can_eat()
+                    if bowl.hit(ev.pos):
+                        bowl.tap(t, mote, ok)
+                    elif not ball.busy(t):
+                        if ok:
+                            mote.chase(BALL_X)
+                        ball.tap(t, mote, ok)
                 else:
                     felt += touch.down(t, ev.pos, mote.hit(ev.pos))
             elif ev.type == MOUSEMOTION:
@@ -2344,6 +2629,17 @@ def main():
                 note(name)
             if name and name.startswith('look '):
                 show_look(mote, name[5:])
+            if name and name.startswith('needs '):
+                for n, v in zip(mote.needs, name.split()[1:]):
+                    n.value, n.acc = int(v), 0.0
+                log('needs set: %s' % mote.needs_text())
+            if name and name.startswith('tapat '):
+                pos = tuple([int(v) for v in name.split()[1:]])
+                pygame.event.post(pygame.event.Event(MOUSEBUTTONDOWN, pos=pos, button=1))
+                pygame.event.post(pygame.event.Event(MOUSEBUTTONUP, pos=pos, button=1))
+            if name and name.startswith('snapfull '):
+                pygame.image.save(screen, '/home/user/mote/snaps/%s.bmp' % name[9:])
+                log('screenshot %s' % name[9:])
             if name and name.startswith('snap '):
                 pygame.image.save(screen.subsurface(SNAP_AREA), '/home/user/mote/snaps/%s.bmp' % name[5:])
                 log('screenshot %s' % name[5:])
@@ -2374,16 +2670,19 @@ def main():
                 mote.feel_voice(name, pcm)
             else:
                 mote.feel_sound(name, level, base)
+        if bowl.tick(t) == 'berry':
+            mote.feel_prop('berry')
+        if ball.tick(t) == 'ball':
+            mote.feel_prop('ball')
         mote.update(touch.take_stroked())
         MIND.tick(mote)
 
-        # redraw only what changed: Mote's old and new area, the prompt and
-        # the debug corner. The whole screen while the background fades or
-        # the door slides; the outside room changes in 4 steps as it dims.
-        bg = mote.background()
-        key = SAY_FONT and bubble_key(MIND)
+        # redraw only what changed: what moved last frame (Mote, the bowl's
+        # berry, the ball), bubbles that changed, the prompt and the status
+        # line. The whole screen when the scene changes (it dims, the door).
         k = mote.door_k()
         level = int(round(mote.darkness() * (ROOM_LEVELS - 1)))
+        pk = level / float(ROOM_LEVELS - 1)              # props match the room
         if k >= 1:
             scene = ('room', level)
         elif k > 0:
@@ -2413,7 +2712,10 @@ def main():
         debug += '   mind %s' % MIND.status()
         if not SHOW_DEBUG:
             debug = ''
-        if scene != last_scene:
+        keys = [SAY_FONT and say_key(MIND), SAY_FONT and think_key(MIND, mote)]
+        full = scene != last_scene
+        repaint = []
+        if full:
             if k >= 1:
                 screen.blit(room, (0, 0))
             else:
@@ -2424,54 +2726,63 @@ def main():
                     screen.blit(room, r, r)
                     pygame.draw.line(screen, FRAME, r.topleft, r.bottomleft, 4)
                     pygame.draw.line(screen, FRAME, r.topright, r.bottomright, 4)
-            area = mote.draw(screen)
-            dirty = None
         else:
-            if key != bubble_shown and bubble:           # the old bubble goes
-                paint(bubble[0])
-            paint(last_area)
-            area = mote.draw(screen)
-            dirty = [area.union(last_area)]
-            if key != bubble_shown and bubble:
-                dirty.append(bubble[0])
-        # the bubble is drawn once, then again only where Mote overlaps it
-        if key != bubble_shown:
-            if key is None:
-                bubble, where = None, None
-            else:
-                if where is None or key[0] != bubble_shown[0]:
-                    where = (int(mote.x), mote.body.top)
-                bubble = make_bubble(key, mote, where)
-            bubble_shown = key
-            if bubble:
-                screen.blit(bubble[1], bubble[0])
-                if dirty is not None:
-                    dirty.append(bubble[0])
-        elif bubble and (dirty is None or area.colliderect(bubble[0])
-                         or last_area.colliderect(bubble[0])):
-            screen.blit(bubble[1], bubble[0])
-            if dirty is not None:
-                dirty.append(bubble[0])
-        if dirty is None or prompt != last_prompt:
-            if dirty is not None:
+            repaint = [last_area] + last_sprites
+            for i in (0, 1):
+                if keys[i] != shown[i] and bubbles[i]:   # the old bubble goes
+                    repaint.append(bubbles[i][0])
+            for r in repaint:
+                paint(r)
+        drawn = list(repaint)
+        sprites = []
+        if k == 0:                                       # the bowl and the ball
+            for prop in props:
+                busy = prop.busy(t)
+                if full or busy or prop.rect().collidelist(repaint) != -1:
+                    r = prop.draw(screen, t, pk)
+                    drawn.append(r)
+                    if busy:
+                        sprites.append(r)
+        area = mote.draw(screen)
+        drawn.append(area)
+        # bubbles are drawn once into an image, then copied again only when
+        # something was redrawn under them
+        for i in (0, 1):
+            if keys[i] != shown[i]:
+                if keys[i] is None:
+                    bubbles[i], wheres[i] = None, None
+                else:
+                    if wheres[i] is None or shown[i] is None or keys[i][0] != shown[i][0]:
+                        wheres[i] = (int(mote.x), mote.body.top, mote.body.right)
+                    bubbles[i] = make_bubble(keys[i], mote, wheres[i])
+                shown[i] = keys[i]
+                if bubbles[i]:
+                    screen.blit(bubbles[i][1], bubbles[i][0])
+                    drawn.append(bubbles[i][0])
+            elif bubbles[i] and (full or bubbles[i][0].collidelist(drawn) != -1):
+                screen.blit(bubbles[i][1], bubbles[i][0])
+                drawn.append(bubbles[i][0])
+        if full or prompt != last_prompt:
+            if not full:
                 paint(PROMPT_AREA)
-                dirty.append(PROMPT_AREA)
+                drawn.append(PROMPT_AREA)
             if prompt and SMALL:
                 screen.blit(SMALL.render(prompt, 1, TEXT), (20, 20))
-        if dirty is None or debug != last_debug:
-            if dirty is not None:
+        if full or debug != last_debug:
+            if not full:
                 paint(DEBUG_AREA)
-                dirty.append(DEBUG_AREA)
+                drawn.append(DEBUG_AREA)
             if SMALL and debug:
                 screen.blit(SMALL.render(debug, 1, DIM_TEXT), (20, H - 32))
         # the exit sign goes on top of everything; any repaint that reached
         # it is already in the update list, so it needs no update of its own
         screen.blit(exit_sign, QUIT_BOX)
-        if dirty is None:
+        if full:
             pygame.display.flip()
         else:
-            pygame.display.update(dirty)
+            pygame.display.update(drawn)
         last_scene, last_prompt, last_debug, last_area = scene, prompt, debug, area
+        last_sprites = sprites
 
         if mote.state == 'asleep':
             clock.tick(FPS_ASLEEP)

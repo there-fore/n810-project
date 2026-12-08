@@ -12,8 +12,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 |---|---|---|
 | 1 | Groundwork | **Done** 2026-12-08 |
 | 2 | New look | **Done** 2026-12-08 |
-| 3 | Room and needs | next |
-| 4 | Mind lines for every event | |
+| 3 | Room and needs | **Done** 2026-12-08 |
+| 4 | Mind lines for every event | next |
 | 5 | Title and ending screens | |
 | 6 | Nap | |
 | 7 | Egg, hello, personality | |
@@ -41,7 +41,18 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - The N810's `/tmp` holds only 512 KB.
 - The outside room (keyboard door) still has the old style until item 8.
 
+## Item 3: room and needs (done)
+
+- Room drawn once per darkness level: paper wall, peach floor band, window (sun and a cloud by day, night sky when dark), floor lamp. The bowl and ball are props (`Bowl`, `Ball`): drawn only while they move or when something is redrawn over them.
+- Pictures: `draw_berry`, `draw_ball`, `draw_moon`, `draw_heart`, one function each, used in the room and in the thought bubble (`draw_picture`).
+- Two bubbles: speech (above Mote, kept to its left) and thought (up and right: dots while the mind thinks, else the lowest low need's picture).
+- Tap bowl: bounces, a berry rolls to Mote, it chews (hunger +4, crunch). Tap ball: it bounces over, Mote leans in and bats it back with `^ ^` (play +4, sleep -1). Already full (9+): `ugh`, that need -2, growth -1.
+- Asleep or drowsy: the bowl and ball still bounce, but nothing is eaten or played.
+- `mote room nomind`: scripted taps and need values with full-screen screenshots. On the N810: 19-20 fps, about 51% CPU.
+
 ## Not working / open
 
 - All four needs start at 5 and run at the same speed, so hunger, play and sleep go low together. As specified; can stagger if rehearsal shows it's confusing.
+- Asleep or drowsy, a tap on the bowl or ball bounces it but feeds nothing (the spec doesn't say).
+- The status line along the bottom (`SHOW_DEBUG`) is on; to ask Rose whether visitors should see it.
 - The old test modes (`clap`, `hide`, `voice`) need the clap/voice switches on.
