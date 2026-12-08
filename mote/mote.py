@@ -76,16 +76,16 @@ def ev(expr, secs, chirp, memory, say, what, line):
 
 EVENT_TABLE = {
     'low-hunger': ev(None, 0, None, 'felt hungry', 1,
-        'your tummy feels empty. There is a bowl nearby with something small and round in it',
+        'your tummy feels empty. Ask for something from the bowl',
         "My tummy is empty. Is something in the bowl?"),
     'low-play': ev(None, 0, None, 'felt wiggly', 1,
-        'you feel wiggly and want to play with the round bouncy thing on the floor',
+        'you feel wiggly. Ask to play with the round bouncy thing on the floor',
         "Something round over there. Can I?"),
     'low-sleep': ev(None, 0, None, 'felt sleepy', 1,
-        'you feel very tired and wish the tall light would go off so you can sleep',
+        'you feel very sleepy. Ask for the tall light to go off so you can sleep',
         "I'm so sleepy. Can the light go off?"),
     'low-affection': ev(None, 0, None, 'felt lonely', 1,
-        'you feel lonely and want to be stroked gently',
+        'you feel lonely. Ask to be stroked gently',
         "Will you pet me? Just a little?"),
     'met-hunger': ev('eat', 1.2, 'crunch', 'ate a berry', 1,
         'you just ate a crunchy little berry from the bowl',
@@ -239,6 +239,11 @@ FALLBACK = {
     'heard': "Your voice is soft. I like it.",
     'heard-nothing': "Hm? Was that a sound?",
 }
+
+def clean(text):
+    # safe inside one key=value request line
+    return str(text).replace('\t', ' ').replace('\n', ' ').replace('|', ' ')
+
 
 def fallback(trig):
     # the device's own line for a trigger: the event table first
@@ -1301,7 +1306,18 @@ class Mind:
         self.seq += 1
         note('ask ' + trig)
         req = 'trigger=%s\tmood=%s\ttrust=%d\tmemories=%s' % (
-            trig, mote.mood(), mote.trust, mote.memory_text())
+            trig, mote.mood(), mote.trust, mote.memory_text(trig == 'goodbye'))
+        # the event table says what happened (mote-mind needs no change for
+        # new events), plus the state (Part 3b)
+        row = EVENT_TABLE.get(trig)
+        if row and row['what']:
+            req += '\twhat=%s\texample=%s' % (clean(mote.what(trig)), clean(row['line']))
+        req += '\tpersonality=%s\tneeds=%s\tgrowth=%d\tday=%d' % (
+            mote.personality, mote.needs_text(), mote.growth, mote.day)
+        if mote.first_word:
+            req += '\tfirst=%s' % clean(mote.first_word)
+        if trig == 'goodbye':
+            req += '\tallmem=1'
         if self.ready and self.write(req):
             self.sent.append(self.seq)
             self.asked = (self.seq, trig, now(), MIND_WAIT)
@@ -1473,6 +1489,7 @@ class Mote:
         self.naps = 0
         self.met = 0               # needs met so far (to come out of the shell)
         self.ever_empty = False    # the assessment flag (Part 4)
+        self.first_word = None     # what it heard at the egg (item 9)
         self.needs = [Need(*row) for row in NEEDS]
         self.need = dict([(n.name, n) for n in self.needs])
         self.empty_acc = 0.0       # s a need has stayed empty (growth -1 per 10 s)
@@ -1619,10 +1636,16 @@ class Mote:
         self.wants = trigger
         self.wants_t = now()
 
-    def memory_text(self):
-        # "what,seconds ago|..." for mote-mind
+    def memory_text(self, everything=False):
+        # "what,seconds ago|..." for mote-mind; everything = its whole life
         t = now()
-        return '|'.join(['%s,%d' % (m, t - s) for s, m in self.memories])
+        mems = everything and self.life or self.memories
+        return '|'.join(['%s,%d' % (clean(m), t - s) for s, m in mems])
+
+    def what(self, trig):
+        # what happened, for the mind: the event table's text (later items
+        # add details, e.g. the goodbye's favourite memories)
+        return EVENT_TABLE[trig]['what']
 
     def set_expr(self, expr, secs=0):
         if expr != self.expr:

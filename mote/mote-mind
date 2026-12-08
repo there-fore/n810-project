@@ -17,6 +17,12 @@
 # The audio is only kept in memory.
 # Gemma 4 E2B (llamatalk, 127.0.0.1:8092) writes the lines. Mote knows no
 # facts, only its memories, so whatever it invents reads as a hatchling's guess.
+# Redesign (Dec 2026): a request may carry its own event, so the N810 can add
+# events without changing this file:
+#   what=<what just happened>  example=<one line in the right voice>
+# and the state: personality, needs (name:value,...), day, first (the first
+# thing it heard). With allmem=1 every memory is used, not the 3 newest (the
+# goodbye, made from its whole life).
 import json
 import re
 import sys
@@ -35,7 +41,7 @@ MAX_WORDS = 12
 MAX_AUDIO = 8000 * 2 * 10   # bytes: 10 s at 8 kHz
 
 SYSTEM = (
-    "You are Mote, a tiny shy creature that has just hatched inside an old tablet. "
+    "You are Mote, a tiny creature that has just hatched inside an old tablet. "
     "You know only what you have felt. You don't know the names of things, so you "
     "describe them by how they feel. Talk like a wide-eyed small child: first person, "
     "present tense, 12 words at most, plain ASCII, no emoji, no quotes. "
@@ -66,20 +72,58 @@ TRIGGERS = {
               ["Your voice is soft. Say it again?", "Okay... okay. I like that word."]),
 }
 
+# how each personality talks (set by the visitor's hello on the N810)
+PERSONALITY = {
+    "shy": "You are shy and gentle, and speak softly.",
+    "playful": "You are bouncy and playful, and love games.",
+    "chatty": "You are chatty and curious about everything.",
+    "quiet": "You are calm and quiet, and like small things.",
+}
+NEED_WORDS = {"hunger": "hungry", "play": "wiggly and bored", "sleep": "sleepy",
+              "affection": "lonely"}
+
 ASCII = str.maketrans({
     "‘": "'", "’": "'", "“": '"', "”": '"',
     "–": "-", "—": "-", "…": "...", " ": " ",
 })
 
 
-def describe(mem):
-    # the 3 newest memories, newest first
+def describe(mem, everything=False):
+    # the 3 newest memories, newest first; or, for a goodbye, all of them in
+    # order, with repeats in a row merged
     out = []
     for m in mem.split("|"):
         if "," in m:
             what, ago = m.rsplit(",", 1)
-            out.append("%s (%s s ago)" % (what.strip(), ago.strip()))
+            if everything:
+                if not out or out[-1] != what.strip():
+                    out.append(what.strip())
+            else:
+                out.append("%s (%s s ago)" % (what.strip(), ago.strip()))
+    if everything:
+        return "; ".join(out) or "nothing yet"
     return "; ".join(list(reversed(out))[:3]) or "nothing yet"
+
+
+def state(req):
+    # the extra state from the redesign (empty for old requests)
+    out = []
+    p = PERSONALITY.get(req.get("personality", ""))
+    if p:
+        out.append(p)
+    low = []
+    for pair in req.get("needs", "").split(","):
+        if ":" in pair:
+            name, v = pair.split(":", 1)
+            if name in NEED_WORDS and v.isdigit() and int(v) <= 3:
+                low.append(NEED_WORDS[name])
+    if low:
+        out.append("Right now you feel %s." % " and ".join(low))
+    if req.get("first"):
+        out.append('The first thing you ever heard was "%s".' % req["first"].replace('"', "'"))
+    if req.get("day"):
+        out.append("This is day %s of your life." % req["day"])
+    return " ".join(out)
 
 
 def tidy(text):
@@ -123,15 +167,21 @@ def recognize(pcm):
 
 def ask(req, heard=None):
     trigger = req.get("trigger", "")
-    if trigger not in TRIGGERS:
+    if trigger in TRIGGERS:
+        what, examples = TRIGGERS[trigger]
+    elif req.get("what"):
+        what = req["what"]
+        examples = req.get("example") and [req["example"]] or []
+    else:
         raise ValueError("unknown trigger %r" % trigger)
-    what, examples = TRIGGERS[trigger]
     if heard is not None:
         what = what % heard.replace('"', "'")
-    user = ("Just now %s.\nYou feel %s. You remember: %s.\n"
+    everything = req.get("allmem") == "1"
+    user = ("Just now %s.\nYou feel %s. %s\nYou remember: %s.\n"
             "Say one line about what just happened. Lines like these fit: %s" % (
-                what, req.get("mood", "?"), describe(req.get("memories", "")),
-                " / ".join(examples)))
+                what, req.get("mood", "?"), state(req),
+                describe(req.get("memories", ""), everything),
+                " / ".join(examples) or "-"))
     body = {"messages": [{"role": "system", "content": SYSTEM},
                          {"role": "user", "content": user}],
             "max_tokens": 40, "temperature": 0.8}

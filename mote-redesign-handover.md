@@ -13,8 +13,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | 1 | Groundwork | **Done** 2026-12-08 |
 | 2 | New look | **Done** 2026-12-08 |
 | 3 | Room and needs | **Done** 2026-12-08 |
-| 4 | Mind lines for every event | next |
-| 5 | Title and ending screens | |
+| 4 | Mind lines for every event | **Done** 2026-12-08 |
+| 5 | Title and ending screens | next |
 | 6 | Nap | |
 | 7 | Egg, hello, personality | |
 | 8 | Growth, days, ending | |
@@ -49,6 +49,13 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - Tap bowl: bounces, a berry rolls to Mote, it chews (hunger +4, crunch). Tap ball: it bounces over, Mote leans in and bats it back with `^ ^` (play +4, sleep -1). Already full (9+): `ugh`, that need -2, growth -1.
 - Asleep or drowsy: the bowl and ball still bounce, but nothing is eaten or played.
 - `mote room nomind`: scripted taps and need values with full-screen screenshots. On the N810: 19-20 fps, about 51% CPU.
+
+## Item 4: mind lines for every event (done)
+
+- **New `mote-mind` installed on onode** (`/usr/local/bin/mote-mind`, old one at `mote-mind.bak`; undo: `sudo cp /usr/local/bin/mote-mind.bak /usr/local/bin/mote-mind`). Old requests still work. A request can carry `what=` (what happened) and `example=` (a line in the right voice), so **new events need no onode change**: edit the event table's text on the N810. Also takes `personality`, `needs` (low ones become "you feel hungry"), `day`, `first` (first word, item 9) and `allmem=1` (whole life, for the goodbye).
+- Every event row with `say=1` asks for a line; fallback = the row's line. Lines at least 4 s apart (3 s chatty); only the newest waiting one is sent.
+- Room test with the mind: lines in 1.6-2.0 s ("I touch the hard thing. It crunches.", "My tummy feels tight and yucky. I feel very small.").
+- Tried by hand on onode: the goodbye ignores its memories and invents things ("You held me"). Item 8 will name the favourite memories in the goodbye's `what` and add "Bye." if missing.
 
 ## Not working / open
 
