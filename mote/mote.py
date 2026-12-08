@@ -51,6 +51,34 @@ NAP_LATER = 5.0            # ...and for later ones
 NAPS_TO_GROW = 2           # completed naps -> grown, asks to go outside
 GROW_MAX = 10
 
+# Title and ending screens (Part 5): draft text for Rose to edit.
+# (text, font size, y, style): style b = bold, i = italic, p = the pulsing prompt
+TITLE_LINES = [
+    ('MOTE', 110, 190, 'b'),
+    ('Something is about to hatch.', 36, 262, ''),
+    ("Look after it until it's ready to go outside.", 36, 300, ''),
+    ('tap to begin', 36, 372, 'ip'),
+    ('Rose Chan  \xb7  Small Linux Devices, Large Language Models  \xb7  Parsons, Fall 2026', 22, 450, ''),
+]
+ENDING_LINES = [
+    ('Thank you for looking after Mote.', 36, 44, ''),
+    ('Mote no. %(count)d has gone out into the world.', 40, 86, 'b'),
+    ('The end.', 36, 128, ''),
+    ('Designed by Rose Chan', 24, 196, ''),
+    ('Code co-written with Claude Opus 5.5 (Anthropic)', 24, 224, ''),
+    ("Mote's voice: Gemma 4 E2B, running on Rose's own Oracle Cloud server", 24, 252, ''),
+    ('Nokia N810 (2007)  \xb7  Maemo  \xb7  Python + pygame', 24, 280, ''),
+    ('PSAM 5600 Small Linux Devices, Large Language Models', 24, 308, ''),
+    ('Instructor: David Carroll  \xb7  Parsons School of Design  \xb7  Fall 2026', 24, 336, ''),
+    ('tap to hatch a new Mote', 36, 412, 'ip'),
+]
+ENDING_TIMEOUT = 20.0      # s: no tap on the ending screen -> the title
+IDLE_RESET = 60.0          # s: nobody touching Mote at all -> the title
+SCREEN_GUARD = 0.8         # s: taps this soon after a screen appears are ignored
+FADE_TIME = 0.8            # s: the title fades into the room
+COUNT_PATH = '/home/user/mote/count'   # Motes sent out (survives restarts)
+EGG_COLOR = (234, 216, 180)
+
 # Personalities (Part 3a). Colour: pale watercolour tones. Rule tweaks:
 # rate = need -> seconds per -1, refill = need -> refill amount,
 # out_after = needs met before it climbs out of the shell,
@@ -442,6 +470,7 @@ BERRY_ROLL = 0.8           # ...and the berry takes this long to reach Mote
 BALL_OUT = 0.7             # s: the ball bounces over to Mote...
 BALL_BACK = 0.8            # ...and back after Mote bats it
 NEED_PICTURE = 60          # px: the picture in the thought bubble
+BLOB_SEED = 1.3            # every Mote wobbles alike (blots and colour differ)
 BLOB_LOOP = 20.0           # s: the wobble repeats after this...
 BLOB_FRAMES = 100          # ...in this many shapes, worked out once at start
 _BLOBS = {}
@@ -1490,10 +1519,11 @@ class Mote:
         self.met = 0               # needs met so far (to come out of the shell)
         self.ever_empty = False    # the assessment flag (Part 4)
         self.first_word = None     # what it heard at the egg (item 9)
+        self.gone = False          # it went out into the world: the ending (item 8)
         self.needs = [Need(*row) for row in NEEDS]
         self.need = dict([(n.name, n) for n in self.needs])
         self.empty_acc = 0.0       # s a need has stayed empty (growth -1 per 10 s)
-        self.seed = random.uniform(0, 6.28)   # this Mote's own wobble
+        self.seed = BLOB_SEED      # the wobble tables are made once, at start
         # a few soft blots near the edge, on the lower right (away from the wash)
         self.blots = [(random.uniform(-0.6, 1.8), random.uniform(0.7, 0.8),
                        random.uniform(6, 11)) for i in range(3)]
@@ -2501,6 +2531,124 @@ def fmt(x):
     return '%.1f s' % x
 
 
+def read_count():
+    try:
+        return int(read_file(COUNT_PATH) or 0)
+    except ValueError:
+        return 0
+
+
+def bump_count():
+    # one more Mote has gone out into the world
+    n = read_count() + 1
+    try:
+        f = open(COUNT_PATH, 'w')
+        f.write('%d\n' % n)
+        f.close()
+    except IOError, e:
+        log('count not saved: %s' % e)
+    log('count: %d Motes sent out' % n)
+    return n
+
+
+def draw_egg(surf, cx, bottom, h, angle=0.0, cracks=0, k=0.0):
+    # a soft cream egg in the same flat style; it rocks on its bottom point
+    # (angle in radians). cracks = how many zigzag cracks show. Returns its area.
+    w = h * 0.76
+    ca, sa = math.cos(angle), math.sin(angle)
+    def at(x, y):                          # y up from the bottom; rotate
+        return (cx + x * ca + y * sa, bottom - (y * ca - x * sa))
+    pts = []
+    for i in range(24):
+        a = 2 * math.pi * i / 24
+        x = math.sin(a) * w / 2 * (0.9 + 0.1 * math.cos(a))   # narrower top
+        y = h / 2 - math.cos(a) * h / 2
+        pts.append(at(x, y))
+    pygame.draw.ellipse(surf, mix(FLOOR_SHADOW, DUSK, k), Rect(cx - w * 0.4, bottom - 6, w * 0.8, 12))
+    color = mix(EGG_COLOR, DUSK, k)
+    pygame.draw.polygon(surf, color, pts)
+    wash = []
+    for i in range(16):
+        a = 2 * math.pi * i / 16
+        wash.append(at(-w * 0.1 + math.sin(a) * w * 0.26, h * 0.62 - math.cos(a) * h * 0.24))
+    pygame.draw.polygon(surf, mix(color, (255, 255, 255), 0.4), wash)
+    for x, y, r in ((0.18, 0.3, 3), (-0.2, 0.5, 2), (0.1, 0.72, 2), (0.25, 0.55, 2)):
+        pygame.draw.circle(surf, mix(color, INK, 0.12), [int(v) for v in at(x * w, y * h)], r)
+    ink = mix(INK, DUSK, k * 0.3)
+    for c in range(min(cracks, 3)):        # cracks across the middle
+        y0 = h * (0.5 + 0.1 * (c - 1))
+        x0 = -w * 0.36 + c * w * 0.12
+        zz = [at(x0 + j * w * 0.1, y0 + (j % 2 and 6 or -6)) for j in range(5)]
+        pygame.draw.lines(surf, ink, 0, zz, 2)
+    return Rect(cx - w / 2 - 14, bottom - h - 14, w + 28, h + 28)
+
+
+def text_screen(screen, clock, lines, timeout=None, egg=False, values=None):
+    # the title and ending screens: centred lines on the paper, a pulsing
+    # prompt, tap to go on. Returns 'tap', 'timeout' or 'quit', and the
+    # screen's still image (for the fade into the room)
+    still = pygame.Surface((W, H)).convert()
+    paint_paper(still, 0)
+    prompt = None
+    for text, size, y, style in lines:
+        if values:
+            text = text % values
+        try:
+            font = pygame.font.Font(None, size)
+        except Exception:
+            continue
+        font.set_bold('b' in style)
+        font.set_italic('i' in style)
+        if 'p' in style:
+            prompt = (font, text, y)
+            continue
+        img = font.render(text, 1, TEXT)
+        still.blit(img, (W / 2 - img.get_width() / 2, y - img.get_height() / 2))
+    screen.blit(still, (0, 0))
+    screen.blit(EXIT_SIGN, QUIT_BOX)
+    pygame.display.flip()
+    shades = []                            # the prompt, faded 8 ways
+    if prompt:
+        font, text, y = prompt
+        for i in range(8):
+            img = font.render(text, 1, mix(TEXT, PAPER, i / 10.0))
+            shades.append((img, Rect(W / 2 - img.get_width() / 2,
+                                     y - img.get_height() / 2, img.get_width(), img.get_height())))
+    t0 = now()
+    egg_area = None
+    while True:
+        t = now()
+        for ev in pygame.event.get():
+            if ev.type == QUIT:
+                return 'quit', still
+            if ev.type == MOUSEBUTTONDOWN:
+                if QUIT_BOX.collidepoint(ev.pos):
+                    return 'quit', still
+                if t - t0 >= SCREEN_GUARD:
+                    log('screen tapped')
+                    return 'tap', still
+        if timeout and t - t0 >= timeout:
+            log('screen timed out')
+            return 'timeout', still
+        dirty = []
+        if shades:
+            i = int((0.5 + 0.5 * math.sin((t - t0) * math.pi)) * 7.99)
+            img, r = shades[i]
+            screen.blit(still, r, r)
+            screen.blit(img, r)
+            dirty.append(r)
+        if egg:                            # a small egg rocks now and then
+            if egg_area:
+                screen.blit(still, egg_area, egg_area)
+                dirty.append(egg_area)
+            k = (t - t0) % 3.0
+            a = k < 1.2 and 0.16 * math.sin(k / 1.2 * math.pi * 3) * (1 - k / 1.2) or 0.0
+            egg_area = draw_egg(screen, W / 2, 128, 70, a)
+            dirty.append(egg_area)
+        pygame.display.update(dirty)
+        clock.tick(FPS_AWAKE)
+
+
 def set_fast():
     # rehearsal mode (ground rule 6)
     global NEED_SPEED, NAP_FIRST, NAP_LATER, NAPS_TO_GROW
@@ -2511,7 +2659,7 @@ def set_fast():
 
 
 def main():
-    global FONT, MIC, MIND, SAY_FONT
+    global FONT, MIC, MIND, SAY_FONT, EXIT_SIGN
     args = sys.argv[1:]
     mode = None
     limit = None
@@ -2519,7 +2667,7 @@ def main():
         if a.isdigit():
             limit = int(a)
         elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
-                   'voice', 'mic', 'look', 'room'):
+                   'voice', 'mic', 'look', 'room', 'screens'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
     if 'fast' in args:
@@ -2550,8 +2698,12 @@ def main():
         log('no font: %s' % e)
         FONT = SMALL = SAY_FONT = None
     clock = pygame.time.Clock()
-    exit_sign = make_exit_sign()
+    exit_sign = EXIT_SIGN = make_exit_sign()
     load_chirps()
+    t0 = now()
+    blob(0, 0, 1, 1, 0, BLOB_SEED)                       # the wobble tables
+    blob(0, 0, 1, 1, 0, BLOB_SEED + 2, 16)
+    log('wobble shapes ready in %.1f s' % (now() - t0))
     # the outside room is drawn once per darkness level, then only copied
     # so is the inside room (paper and furniture): still things, drawn once
     rooms, insides = [], []
@@ -2605,9 +2757,57 @@ def main():
     bowl, ball = Bowl(), Ball()
     props = [bowl, ball]
     frames, fps_t0, cpu0 = 0, now(), time.clock()
+    # free run (the showcase): title -> room -> ending -> title. Test modes
+    # go straight to the room.
+    app = mode in (None, 'screens') and 'title' or 'room'
+    fade, fade_t = None, 0.0               # the title, fading into the room
+    last_active = now()                    # someone touched it or covered it
     running = True
     while running:
         t = now()
+        if app != 'room':
+            test = mode == 'screens' and 2.5 or None   # screens test: no taps needed
+            if app == 'title':
+                got, still = text_screen(screen, clock, TITLE_LINES, test, egg=True)
+            else:
+                got, still = text_screen(screen, clock, ENDING_LINES, test or ENDING_TIMEOUT,
+                                         values={'count': read_count()})
+            if test:
+                pygame.image.save(screen, '/home/user/mote/snaps/%s.bmp' % app)
+                if app == 'ending':
+                    break
+            if got == 'quit':
+                break
+            if app == 'ending':
+                app = 'title'
+                continue
+            # a new Mote for the next visitor
+            log('--- a new Mote ---')
+            note('new mote')
+            mote, touch = Mote(), Touch()
+            bowl, ball = Bowl(), Ball()
+            props = [bowl, ball]
+            mote.feel_slide(read_slide(), True)
+            MIND.said = MIND.asked = None
+            bubbles, wheres, shown = [None, None], [None, None], [None, None]
+            last_scene = last_area = None
+            last_sprites = []
+            fade, fade_t = still, now()
+            last_active = now()
+            if mode == 'screens':          # mid-fade, then the ending
+                steps = [(now() + 0.4, '', 'snapfull fade'), (now() + 3, '', 'gone')]
+            app = 'room'
+            continue
+        if mode is None and mote.state == 'awake' and t - last_active >= IDLE_RESET:
+            log('nobody for %d s: back to the title' % IDLE_RESET)
+            note('idle reset')
+            app = 'title'
+            continue
+        if mote.state != 'awake' or mote.door:
+            last_active = t                # covering the sensor, the keyboard out
+        if mote.gone:
+            app = 'ending'                 # it went out into the world (item 8)
+            continue
         felt = []
         for ev in pygame.event.get():
             if raw and ev.type in (MOUSEBUTTONDOWN, MOUSEBUTTONUP, MOUSEMOTION):
@@ -2618,9 +2818,13 @@ def main():
             elif ev.type == KEYDOWN and mode == 'door':
                 # the keyboard is out and held: keys must not end the test
                 log('key %s pressed (ignored)' % pygame.key.name(ev.key))
+            elif ev.type == KEYDOWN and mode is None:
+                # the showcase: visitors slide the keyboard out; keys do nothing
+                log('key %s pressed (ignored)' % pygame.key.name(ev.key))
             elif ev.type == KEYDOWN and ev.key in (K_ESCAPE, K_q):
                 running = False
             elif ev.type == MOUSEBUTTONDOWN:
+                last_active = t
                 if QUIT_BOX.collidepoint(ev.pos):
                     running = False
                 elif mote.door_k() == 0 and not (mote.body and mote.body.collidepoint(ev.pos)) \
@@ -2656,6 +2860,8 @@ def main():
                 for n, v in zip(mote.needs, name.split()[1:]):
                     n.value, n.acc = int(v), 0.0
                 log('needs set: %s' % mote.needs_text())
+            if name == 'gone':
+                mote.gone = True
             if name and name.startswith('tapat '):
                 pos = tuple([int(v) for v in name.split()[1:]])
                 pygame.event.post(pygame.event.Event(MOUSEBUTTONDOWN, pos=pos, button=1))
@@ -2736,7 +2942,8 @@ def main():
         if not SHOW_DEBUG:
             debug = ''
         keys = [SAY_FONT and say_key(MIND), SAY_FONT and think_key(MIND, mote)]
-        full = scene != last_scene
+        fading = fade is not None
+        full = scene != last_scene or fading
         repaint = []
         if full:
             if k >= 1:
@@ -2799,6 +3006,13 @@ def main():
                 screen.blit(SMALL.render(debug, 1, DIM_TEXT), (20, H - 32))
         # the exit sign goes on top of everything; any repaint that reached
         # it is already in the update list, so it needs no update of its own
+        if fading:                         # the title fades away over the room
+            a = (t - fade_t) / FADE_TIME
+            if a >= 1:
+                fade = None                # this frame was drawn whole, without it
+            else:
+                fade.set_alpha(int(255 * (1 - a)))
+                screen.blit(fade, (0, 0))
         screen.blit(exit_sign, QUIT_BOX)
         if full:
             pygame.display.flip()

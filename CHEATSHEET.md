@@ -14,6 +14,8 @@ Open X Terminal from Menu > Utilities > X Terminal.
 | `agent <task>` | OpenCode file or coding task on the node, in `~/work` | Minutes (491 s for one task) |
 | `oc` | OpenCode full-screen. Prints garbage (`66;`, `w=1`); don't use | — |
 | `mote` | Start Mote (or Menu > Extras > Mote). Quit: tap **exit**, top right. Logs: `/home/user/mote/logs` | ~1 s; mind ~7 s |
+| `mote fast` | Rehearsal speed: needs run down 4x faster, naps 2 s, grown after 1 sleep | |
+| `echo 0 > /home/user/mote/count` | Reset the count of Motes sent out (shown on the ending screen). Run as `user` | |
 | `ssh onode2` | Log in to the node as `n810` | ~3.6 s |
 | `/sbin/ifconfig wlan0` | Current IP (read `inet addr:`) | — |
 | `sudo gainroot` | Root shell | — |

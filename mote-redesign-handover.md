@@ -14,8 +14,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | 2 | New look | **Done** 2026-12-08 |
 | 3 | Room and needs | **Done** 2026-12-08 |
 | 4 | Mind lines for every event | **Done** 2026-12-08 |
-| 5 | Title and ending screens | next |
-| 6 | Nap | |
+| 5 | Title and ending screens | **Done** 2026-12-08 |
+| 6 | Nap | next (after Rose's checkpoint decision) |
 | 7 | Egg, hello, personality | |
 | 8 | Growth, days, ending | |
 | 9 | Hello through the mind | |
@@ -56,6 +56,16 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - Every event row with `say=1` asks for a line; fallback = the row's line. Lines at least 4 s apart (3 s chatty); only the newest waiting one is sent.
 - Room test with the mind: lines in 1.6-2.0 s ("I touch the hard thing. It crunches.", "My tummy feels tight and yucky. I feel very small.").
 - Tried by hand on onode: the goodbye ignores its memories and invents things ("You held me"). Item 8 will name the favourite memories in the goodbye's `what` and add "Bye." if missing.
+
+## Item 5: title and ending screens (done)
+
+- `text_screen()` draws both (text in `TITLE_LINES` / `ENDING_LINES` at the top of `mote.py`, draft from Part 5, for Rose to edit). The title has a small rocking egg (`draw_egg`, reused for item 7). The prompt pulses.
+- `mote` (free run): title -> tap -> fades into the room with a new Mote -> ending -> tap or 20 s -> title. 60 s with nobody touching or covering it -> title. Taps in the first 0.8 s of a screen are ignored.
+- In free run, keys do nothing (the keyboard is the door; `q` and Esc used to quit). Quit with **exit**, top right, on every screen.
+- Count: `/home/user/mote/count`; bumped when a Mote goes out (item 8 sets `mote.gone`). Reset: `echo 0 > /home/user/mote/count` (in CHEATSHEET.md).
+- Every Mote now wobbles with the same shape tables, made once at start (1.7 s), so a new Mote starts without a pause.
+- `mote screens nomind`: title, fade, ending without taps, with screenshots.
+- **Until item 8, nothing sends Mote out**, so the ending screen only shows in the `screens` test.
 
 ## Not working / open
 
