@@ -16,8 +16,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | 4 | Mind lines for every event | **Done** 2026-12-08 |
 | 5 | Title and ending screens | **Done** 2026-12-08 |
 | 6 | Nap | **Done** 2026-12-08 |
-| 7 | Egg, hello, personality | next |
-| 8 | Growth, days, ending | |
+| 7 | Egg, hello, personality | **Done** 2026-12-08 (voice path needs Rose's test) |
+| 8 | Growth, days, ending | next |
 | 9 | Hello through the mind | |
 
 ## Item 1: groundwork (done)
@@ -78,10 +78,23 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - `mote nap` (test): pretend light readings, lamp tap, full nap, oversleep, 3 early wakes, screenshots. All steps behaved; 20 fps awake (10 asleep, as before), about 50% CPU.
 - A nap counts even when sleep is already full (the spec gives sleep's too-much as oversleeping only).
 
+## Item 7: egg, hello, personality (done; the voice path is untested)
+
+- A new Mote starts as an egg in the middle of the room, rocking now and then, with "Say hello so it knows your voice." under it and two rings pulsing out (faster while it hears a voice). The status line is hidden while the egg shows.
+- The mic starts on the title screen (so it has learnt the room's level by the egg) and stops once it hatches. For 8 s the egg listens: one crack per second of voice, and it hatches when the voice ends. A tap is one crack; 3 taps hatch it. Silence for 8 s hatches it too.
+- The hello: seconds of voice and its level above the room's. Long (0.8 s or more) -> chatty; else quiet (level below 60) -> shy, loud (above 180) -> playful, otherwise -> quiet. No voice or taps only -> random. Settings `HELLO_*`. **Every hello is logged** (`hatched: hello ... (voice 0.9 s, level 120 above the room ...)`) for tuning.
+- First line: one event per case (`hatched-quiet/loud/long/short/nothing`) with the spec's fallback lines; the mind is told how the voice shaped it.
+- Then it sits tiny in a pale half-shell, eyes over the broken edge. A poke, pet or hold there makes it duck (no affection yet). After 2 needs met (3 for shy) it climbs out (`out-shell` line). It doesn't chase the ball from the shell.
+- Size now follows growth (half size at 0, full at 10), easing smoothly: item 8's size step is done.
+- `mote egg` (3 taps) and `mote egg quiet` (silence): pretend light, screenshots. 18 fps while the egg listens (mic on), 19.5-20 fps after, 60-65% CPU.
+- **Not tested: speaking to the egg** (I can't from here). Rose: run `mote fast`, tap the title, say hello, then read the `hatched:` line in the newest log in `/home/user/mote/logs`.
+
 ## Not working / open
 
 - All four needs start at 5 and run at the same speed, so hunger, play and sleep go low together. As specified; can stagger if rehearsal shows it's confusing.
 - Asleep or drowsy, a tap on the bowl or ball bounces it but feeds nothing (the spec doesn't say).
 - The status line along the bottom (`SHOW_DEBUG`) is on; to ask Rose whether visitors should see it.
 - The light sensor's place for the hint arrow (`SENSOR_AT`) is a guess.
+- The hello thresholds (`HELLO_QUIET`, `HELLO_LOUD`) come from October's quiet-booth numbers; tune them in the showcase room.
+- Test steps now count from when the room appears (startup takes 5-9 s with the mind connecting).
 - The old test modes (`clap`, `hide`, `voice`) need the clap/voice switches on.

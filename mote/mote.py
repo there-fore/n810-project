@@ -87,6 +87,7 @@ SCREEN_GUARD = 0.8         # s: taps this soon after a screen appears are ignore
 FADE_TIME = 0.8            # s: the title fades into the room
 COUNT_PATH = '/home/user/mote/count'   # Motes sent out (survives restarts)
 EGG_COLOR = (234, 216, 180)
+SHELL_COLOR = (246, 240, 228)   # the half-shell: paler, so a yellow Mote shows in it
 
 # Personalities (Part 3a). Colour: pale watercolour tones. Rule tweaks:
 # rate = need -> seconds per -1, refill = need -> refill amount,
@@ -99,6 +100,22 @@ PERSONALITIES = {
     'quiet':   {'color': (150, 204, 196), 'rate': {'sleep': 7.0}, 'nap_extra': 2.0},
 }
 PERSONALITY_ORDER = ['shy', 'playful', 'chatty', 'quiet']
+
+# The egg and the hello (Part 2 steps 1-3, Part 3a)
+EGG_H = 150                # px: the egg in the room
+HELLO_PROMPT = 'Say hello so it knows your voice.'
+HELLO_WAIT = 8.0           # s: the egg listens this long for a hello
+HELLO_TAPS = 3             # taps (cracks) that hatch it without a voice
+HELLO_LONG = 0.8           # s of voice: at least this long -> long (chatty)
+HELLO_QUIET = 60           # voice level above the room's: below this -> quiet (shy)
+HELLO_LOUD = 180           # ...above this -> loud (playful). Voice measured 50-240
+# the hello -> personality (None = random)
+HELLO_PERSONALITY = {'quiet': 'shy', 'loud': 'playful', 'long': 'chatty',
+                     'short': 'quiet', 'nothing': None}
+SIZE_MIN = 0.5             # size at hatching (growth 0); full size at GROW_MAX
+SHELL_SINK = 26            # px: Mote sits this far down in its half-shell...
+DUCK = 32                  # ...and ducks this much further when petted there
+OUT_DELAY = 1.3            # s after the last need met before it climbs out
 OUT_AFTER = 2              # needs met before it climbs out of the shell
 TALK_GAP = 4.0             # s: unprompted lines at least this far apart
 
@@ -149,6 +166,22 @@ EVENT_TABLE = {
     'poke': ev('flinch', 0.4, 'eep', 'poked', 0, '', ''),
     'annoyed': ev('annoyed', 2.0, 'grr', 'poked a lot', 0, '', ''),
     'hold': ev('calm', 0, 'purr', 'held', 0, '', ''),
+    'hatched-quiet': ev('hop', 1.0, 'wow', 'hatched to a quiet hello', 1,
+        'you just hatched. The first voice you heard said hello very quietly, so you are quiet and shy too. Tell them their voice made you this way',
+        "You sound quiet. I'm quiet too."),
+    'hatched-loud': ev('hop', 1.0, 'wow', 'hatched to a loud hello', 1,
+        'you just hatched. The first voice you heard said hello loudly, so you are loud and playful too. Tell them their voice made you this way',
+        "You're loud! I'm loud too!"),
+    'hatched-long': ev('hop', 1.0, 'wow', 'hatched to a long hello', 1,
+        'you just hatched. The first voice you heard talked for a long time, so you want to talk a lot too. Tell them their voice made you this way',
+        "You talk a lot. I want to talk too."),
+    'hatched-short': ev('hop', 1.0, 'wow', 'hatched to a little hello', 1,
+        'you just hatched. The first voice you heard said just a little hello, so you like little things too. Tell them their voice made you this way',
+        "Just a little hello. I like little."),
+    'hatched-nothing': ev('hop', 1.0, 'wow', 'hatched in the quiet', 1,
+        'you just hatched but you could not hear any voice. Say you could not hear them, and that you are curious',
+        "I couldn't hear you. I'm curious!"),
+    'duck': ev('duck', 1.2, 'eep', None, 0, '', ''),
     'out-shell': ev('hop', 1.0, 'wow', 'climbed out of the shell', 1,
         'you climbed out of your eggshell onto the big floor for the first time',
         "I'm out! The floor is so big."),
@@ -1109,6 +1142,23 @@ class Mic:
         return []
 
 
+def mic_on():
+    # (re)starts the mic: a fresh Mic each time (the room's level is learnt anew)
+    global MIC
+    if MIC and MIC.proc:
+        return
+    MIC = Mic(False)
+    MIC.start()
+    log('mic on')
+
+
+def mic_off():
+    if MIC and MIC.proc:
+        MIC.stop()
+        MIC.started = MIC.levels = None
+        log('mic off')
+
+
 def make_chirp(path, parts):
     # writes a short whistle: each part sweeps from one pitch to another
     out = array.array('h')
@@ -1534,8 +1584,16 @@ def make_bubble(key, mote, where):
 
 
 class Mote:
-    def __init__(self):
-        self.state = 'awake'       # awake, drowsy, asleep, waking
+    def __init__(self, egg=False):
+        self.stage = egg and 'egg' or 'out'    # egg, shell (just hatched), out
+        self.egg_t0 = now()
+        self.cracks = 0
+        self.crack_t = -10.0
+        self.hearing_t = None      # a voice started at the egg
+        self.out_at = None         # climbs out of the shell then
+        self.prompt_img = None
+        self.shown_growth = 0.0    # size follows growth, smoothly
+        self.state = 'awake'       # awake, drowsy, asleep, waking, sunrise
         self.since = now()
         self.dark_since = None
         self.bright_since = None
@@ -1658,6 +1716,8 @@ class Mote:
             self.grow(-1, 'too much ' + name)
         else:
             self.met += 1
+            if self.stage == 'shell' and self.met >= self.out_after and not self.out_at:
+                self.out_at = now() + OUT_DELAY          # after this line is shown
             if got == 'met-low':
                 self.grow(1, name + ' met while low')
             if 'met-' + name in EVENT_TABLE:
@@ -1665,7 +1725,7 @@ class Mote:
         return got
 
     def can_eat(self):
-        return self.state == 'awake' and self.expr not in ('hide',)
+        return self.state == 'awake' and self.stage != 'egg' and self.expr not in ('hide',)
 
     def feel_prop(self, name, ball=None):
         # a prop reached Mote: 'berry' from the bowl, 'ball' to bat back
@@ -1683,9 +1743,79 @@ class Mote:
                     self.event('%s-sleep' % crossed)
 
     def chase(self, ball_x):
-        # the ball is coming: lean and hop a little toward it
+        # the ball is coming: lean and hop a little toward it (not from the shell)
+        if self.stage != 'out':
+            return
         self.reach_x = max(W / 2, min(ball_x - 120, W / 2 + 50))
         self.reach_until = now() + BALL_OUT + 0.5
+
+    def egg_tap(self):
+        # a tap on the egg: one crack; enough cracks hatch it
+        if self.hearing_t is not None:
+            return                                       # the voice is cracking it
+        log('egg tapped')
+        note('egg tap')
+        self.crack()
+        if self.cracks >= HELLO_TAPS:
+            self.hatch('nothing', 'taps')
+
+    def crack(self):
+        self.cracks += 1
+        self.crack_t = now()
+        chirp('crack')
+
+    def egg_listen(self):
+        self.hearing_t = now()
+        log('egg hears a voice')
+        note('egg hears')
+
+    def egg_heard(self):
+        # the hello ended: measure it (Part 3a) and hatch
+        if self.hearing_t is None:
+            self.hearing_t = now()
+        base = (MIC and MIC.baseline()) or 1
+        top = max(VOICE_TIMES * base, VOICE_FLOOR)
+        lv = [l for s, l in (MIC and MIC.levels or [])
+              if s >= self.hearing_t - 1.5 and l > top]
+        if not lv:
+            self.hatch('nothing', 'no voice in the recording')
+            return
+        secs = len(lv) * 0.1
+        level = sum(lv) / len(lv) - base
+        if secs >= HELLO_LONG:
+            case = 'long'
+        elif level < HELLO_QUIET:
+            case = 'quiet'
+        elif level > HELLO_LOUD:
+            case = 'loud'
+        else:
+            case = 'short'
+        self.hatch(case, 'voice %.1f s, level %d above the room (%d); quiet < %d, loud > %d, long >= %.1f s'
+                   % (secs, level, base, HELLO_QUIET, HELLO_LOUD, HELLO_LONG))
+
+    def egg_tick(self):
+        t = now()
+        if self.hearing_t is not None:                   # a crack per second of voice
+            while self.cracks < min(HELLO_TAPS, 1 + int(t - self.hearing_t)):
+                self.crack()
+            if t - self.hearing_t > HELLO_WAIT:          # the mic never finished
+                self.hatch('nothing', 'voice never ended')
+        elif t - self.egg_t0 >= HELLO_WAIT:
+            self.hatch('nothing', 'silence')
+
+    def listen_open(self):
+        # the egg's mic window (Part 2 step 1)
+        return self.stage == 'egg' and (self.hearing_t is not None
+                                        or now() - self.egg_t0 < HELLO_WAIT)
+
+    def hatch(self, case, why):
+        name = HELLO_PERSONALITY[case] or random.choice(PERSONALITY_ORDER)
+        log('hatched: hello %s (%s)' % (case, why))
+        note('hatched ' + case)
+        self.stage = 'shell'
+        self.since = now()
+        self.set_personality(name, 'hello ' + case)
+        self.event('hatched-' + case)
 
     def tap_lamp(self):
         # the floor lamp: off dims the room, and sleep then counts as a nap
@@ -1743,7 +1873,7 @@ class Mote:
             self.grow(-1, 'woken early')
 
     def tick_needs(self, dt):
-        if self.state in ('asleep', 'waking', 'sunrise'):
+        if self.state in ('asleep', 'waking', 'sunrise') or self.stage == 'egg':
             return
         for n in self.needs:
             crossed = n.tick(dt)
@@ -1938,6 +2068,8 @@ class Mote:
             self.dark_since = None
             if self.bright_since is None:
                 self.bright_since = t
+        if self.stage == 'egg':
+            return                                       # the egg doesn't sleep
         if self.state == 'sunrise':
             return                                       # wakes whatever the light
         if self.morning:
@@ -2028,6 +2160,15 @@ class Mote:
         self.change_trust(VOICE_TRUST, 'gentle voice', False)
 
     def feel_touch(self, name, pos):
+        if self.stage == 'egg':
+            if name == 'down':
+                self.egg_tap()
+            return
+        if self.stage == 'shell' and name in ('poke', 'pet', 'hold') and self.state == 'awake':
+            if self.expr != 'duck':                      # too new to be touched
+                log('touch %s in the shell: ducks' % name)
+                self.event('duck')
+            return
         if name in ('poke', 'pet', 'hold') and self.state != 'awake':
             log('touch %s ignored (%s)' % (name, self.state))
             note('touch %s (ignored, %s)' % (name, self.state))
@@ -2088,6 +2229,14 @@ class Mote:
             self.end_nap()
         if self.state == 'sunrise' and t - self.since >= SUNRISE_TIME:
             self.after_sunrise()
+        if self.stage == 'egg':
+            self.egg_tick()
+        if self.out_at and t >= self.out_at and self.state == 'awake':
+            self.out_at = None
+            self.stage = 'out'
+            log('out of the shell')
+            self.event('out-shell')
+        self.shown_growth += (self.growth - self.shown_growth) * min(1.0, dt * 1.5)
         self.tick_needs(dt)
         if self.state == 'awake' and t >= self.next_blink:
             self.blink_until = t + 0.15
@@ -2111,7 +2260,7 @@ class Mote:
         self.phase = (self.phase + dt * 2 * math.pi / period) % (2 * math.pi)
         if self.pet_px and t - self.pet_last > PET_GAP:
             self.pet_px, self.pet_gain = 0.0, 0          # petting session over
-        if stroked and self.state == 'awake':
+        if stroked and self.state == 'awake' and self.stage == 'out':
             self.pet_px += stroked
             self.pet_last = t
             if self.pet_px >= PET_PX and self.pet_gain < PET_MAX:
@@ -2128,6 +2277,8 @@ class Mote:
             tx = max(250, min(W - 250, self.finger[0]))
         if t < self.reach_until:                     # hops after the ball
             tx = self.reach_x
+        if self.stage != 'out':
+            tx = W / 2                               # the egg and shell stay put
         step = 200 * dt
         self.x += max(-step, min(step, tx - self.x))
 
@@ -2151,7 +2302,7 @@ class Mote:
             return 0.6
         if self.expr == 'sad':
             return 0.3
-        if self.expr == 'hide':
+        if self.expr in ('hide', 'duck'):
             return 1.0
         if self.expr in ('notice', 'peek', 'peekout', 'stretch', 'hop') or self.listening:
             return 0.0
@@ -2191,8 +2342,40 @@ class Mote:
             c = mix(c, ANGRY_RED, 0.75)
         return mix(c, DUSK, self.darkness() * DUSK_MIX * 0.8)
 
+    def draw_egg_stage(self, screen):
+        # the egg in the middle of the room: rocks now and then and on each
+        # crack; a ring pulses while it listens; the prompt underneath
+        t = now()
+        cx, bottom, h = W / 2, FLOOR_Y, EGG_H
+        k = (t - self.egg_t0) % 3.0
+        a = k < 1.2 and 0.1 * math.sin(k / 1.2 * math.pi * 3) * (1 - k / 1.2) or 0.0
+        d = t - self.crack_t
+        if d < 0.5:
+            a += 0.18 * math.sin(d / 0.5 * math.pi * 4) * (1 - d / 0.5)
+        area = draw_egg(screen, cx, bottom, h, a, self.cracks)
+        self.body = area.inflate(-28, -28)
+        if self.listen_open():
+            bg = self.background()
+            pace = self.hearing_t is not None and 0.5 or 1.4  # faster while it hears you
+            for i in range(2):
+                k = ((t - self.egg_t0) / pace + i / 2.0) % 1.0
+                rx, ry = int(h * 0.48 + k * 50), int(h * 0.62 + k * 50)
+                ring = Rect(cx - rx, bottom - h / 2 - ry, 2 * rx, 2 * ry)
+                pygame.draw.ellipse(screen, mix(TEXT, bg, 0.3 + 0.7 * k), ring, 2)
+                area = area.union(ring)
+        if self.prompt_img is None and SAY_FONT:
+            self.prompt_img = SAY_FONT.render(HELLO_PROMPT, 1, TEXT)
+        if self.prompt_img:
+            img = self.prompt_img
+            r = Rect(cx - img.get_width() / 2, FLOOR_Y + 16, img.get_width(), img.get_height())
+            screen.blit(img, r)
+            area = area.union(r)
+        return area
+
     def draw(self, screen):
         # draws Mote (not the background); returns the area it covered
+        if self.stage == 'egg':
+            return self.draw_egg_stage(screen)
         t = now()
         asleep = self.state == 'asleep'
         curled = asleep or self.state == 'sunrise'
@@ -2266,6 +2449,9 @@ class Mote:
 
         ey = body.top + bh * 36 / 100
         self.draw_face(screen, cx, ey, bw, bh, scale)
+        if self.stage == 'shell':                        # sits in its half-shell
+            area = area.union(draw_shell(screen, W / 2, FLOOR_Y, EGG_H,
+                                         self.darkness() * DUSK_MIX))
 
         # floating z's while asleep
         if asleep and FONT:
@@ -2380,11 +2566,16 @@ class Mote:
         return 'flat'
 
     def size(self):
-        # growth sets size (item 8); full size for now
-        return 1.0
+        # growth sets size: small at hatching, full size when grown
+        return SIZE_MIN + (1 - SIZE_MIN) * self.shown_growth / GROW_MAX
 
     def base_y(self):
-        # where Mote's bottom sits on the floor
+        # where Mote's bottom sits: on the floor, or down in its shell
+        if self.stage == 'shell':
+            y = FLOOR_Y - SHELL_SINK
+            if self.expr == 'duck':
+                y += int(DUCK * min(1.0, (now() - self.expr_since) / 0.15))
+            return y
         return FLOOR_Y
 
 
@@ -2600,7 +2791,26 @@ def nap_schedule():
             (36, '', 'lux 0'), (39, '', 'lux 60'), (40.6, '', 'snapfull 08-angry'),
             (42, '', 'lux 0'), (44, '', 'snapfull 09-blocked'), (45, '', 'lux 60'),
             (47, '', 'done')]
-    return [(t + 5, a, b) for t, a, b in steps]     # after the 4-5 s start
+    return steps
+
+
+def egg_schedule(quiet):
+    # the egg: 3 taps hatch it (or, quiet, 8 s of silence), then two needs
+    # met in the shell -> it climbs out. Screenshots in /home/user/mote/snaps
+    egg = 'tapat %d %d' % (W / 2, FLOOR_Y - EGG_H / 2)
+    bowl = 'tapat %d %d' % (BOWL_X, FLOOR_Y - 20)
+    ball = 'tapat %d %d' % (BALL_X, FLOOR_Y - 20)
+    steps = [(0, '', 'lux 60'), (1, '', 'snapfull 00-egg')]
+    if not quiet:
+        steps += [(2, '', egg), (2.3, '', 'snapfull 01-crack'), (3, '', egg),
+                  (3.3, '', 'snapfull 02-cracks'), (4, '', egg)]
+    h = quiet and 9 or 4.2
+    steps += [(h + 0.3, '', 'snapfull 03-hatch'), (h + 2.5, '', 'snapfull 04-shell'),
+              (h + 4, '', 'needs 2 2 6 6'), (h + 5, '', 'tapat %d %d' % (W / 2 - 5, FLOOR_Y - 40)),
+              (h + 5.2, '', 'snapfull 05-duck'), (h + 8, '', bowl), (h + 9, '', 'snapfull 06-eat'),
+              (h + 12, '', ball), (h + 14.5, '', 'snapfull 07-out'), (h + 16, '', 'snapfull 08-out'),
+              (h + 20, '', 'done')]
+    return steps
 
 
 def show_look(mote, name):
@@ -2760,6 +2970,29 @@ def draw_egg(surf, cx, bottom, h, angle=0.0, cracks=0, k=0.0):
     return Rect(cx - w / 2 - 14, bottom - h - 14, w + 28, h + 28)
 
 
+def draw_shell(surf, cx, bottom, h, k=0.0):
+    # the bottom half of the egg after hatching, with a zigzag rim. Drawn in
+    # front of Mote, so only its top (and eyes) shows. Returns its area.
+    w = h * 0.76
+    rim = h * 0.42
+    ar = math.acos(1 - 2 * rim / h)        # the egg outline meets the rim here
+    xr = math.sin(ar) * w / 2 * (0.9 + 0.1 * math.cos(ar))
+    pts = []
+    n = 8
+    for j in range(n + 1):                 # the rim, left to right
+        pts.append((cx - xr + j * 2 * xr / n, bottom - rim + (j % 2 and 7 or -7)))
+    for i in range(1, 16):                 # round the bottom, right to left
+        a = ar - 2 * ar * i / 16
+        x = math.sin(a) * w / 2 * (0.9 + 0.1 * math.cos(a))
+        pts.append((cx + x, bottom - (h / 2 - math.cos(a) * h / 2)))
+    color = mix(SHELL_COLOR, DUSK, k)
+    pygame.draw.polygon(surf, color, pts)
+    pygame.draw.lines(surf, mix(color, INK, 0.12), 0, pts[:n + 1], 2)   # the broken edge
+    pygame.draw.circle(surf, mix(color, INK, 0.12), (int(cx + w * 0.2), int(bottom - rim * 0.45)), 3)
+    pygame.draw.circle(surf, mix(color, INK, 0.12), (int(cx - w * 0.22), int(bottom - rim * 0.3)), 2)
+    return Rect(cx - w / 2 - 4, bottom - rim - 10, w + 8, rim + 14)
+
+
 def text_screen(screen, clock, lines, timeout=None, egg=False, values=None):
     # the title and ending screens: centred lines on the paper, a pulsing
     # prompt, tap to go on. Returns 'tap', 'timeout' or 'quit', and the
@@ -2804,6 +3037,8 @@ def text_screen(screen, clock, lines, timeout=None, egg=False, values=None):
                 if t - t0 >= SCREEN_GUARD:
                     log('screen tapped')
                     return 'tap', still
+        if MIC:
+            MIC.take()                     # the mic learns the room's level
         if timeout and t - t0 >= timeout:
             log('screen timed out')
             return 'timeout', still
@@ -2844,7 +3079,7 @@ def main():
         if a.isdigit():
             limit = int(a)
         elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
-                   'voice', 'mic', 'look', 'room', 'screens', 'nap'):
+                   'voice', 'mic', 'look', 'room', 'screens', 'nap', 'egg'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
     if 'fast' in args:
@@ -2855,8 +3090,12 @@ def main():
     MIC = Mic(mode in ('clap', 'hide', 'voice'))
     if mode == 'mic':
         MIC.levels = []
-    if CLAP_ON or VOICE_AFTER_HATCH or mode in ('clap', 'hide', 'voice', 'mic'):
+    # The egg listens for a hello: the mic runs from the title until it hatches
+    mic_always = CLAP_ON or VOICE_AFTER_HATCH or mode in ('clap', 'hide', 'voice', 'mic')
+    if mic_always:
         MIC.start()
+    elif mode in (None, 'screens', 'egg'):
+        mic_on()
     else:
         log('mic off (no claps or listening)')
     # so does the mind's SSH connection (about 3 s)
@@ -2896,7 +3135,9 @@ def main():
                 insides[i, lamp] = inside
     hint = make_hint()
     hint_area = None
-    mote = Mote()
+    mote = Mote(mode == 'egg')
+    if mode == 'egg':
+        MIC.levels = []
     touch = Touch()
     log('started, lux=%s, mode %s' % (read_lux(), mode or 'free run'))
     mote.feel_slide(read_slide(), True)
@@ -2930,6 +3171,13 @@ def main():
         steps = room_schedule()
     elif mode == 'nap':
         steps = nap_schedule()
+    elif mode == 'egg':
+        steps = egg_schedule('quiet' in args)
+    # test steps (and the time limit) count from now: the start can take 5-9 s
+    t_run = now()
+    steps = [(st + t_run, a, b) for st, a, b in steps]
+    if limit is not None:
+        limit += t_run
     if steps and limit is None:
         limit = steps[-1][0] + 1
     prompt = ''
@@ -2953,6 +3201,8 @@ def main():
         if app != 'room':
             test = mode == 'screens' and 2.5 or None   # screens test: no taps needed
             if app == 'title':
+                if not mic_always:
+                    mic_on()               # learns the room's level for the hello
                 got, still = text_screen(screen, clock, TITLE_LINES, test, egg=True)
             else:
                 got, still = text_screen(screen, clock, ENDING_LINES, test or ENDING_TIMEOUT,
@@ -2969,7 +3219,9 @@ def main():
             # a new Mote for the next visitor
             log('--- a new Mote ---')
             note('new mote')
-            mote, touch = Mote(), Touch()
+            mote, touch = Mote(True), Touch()
+            mic_on()                       # (already on, unless it failed)
+            MIC.levels = []
             bowl, ball = Bowl(), Ball()
             props = [bowl, ball]
             mote.feel_slide(read_slide(), True)
@@ -3080,10 +3332,17 @@ def main():
             last_lux = lux
             mote.feel_light(lux)
         # it listens only while awake, not hiding, and not waiting on the mind
-        MIC.can_listen = (VOICE_AFTER_HATCH and mote.state == 'awake' and mote.expr != 'hide'
-                          and not MIND.asked)
+        # (and the egg listens for a hello)
+        egg = mote.stage == 'egg'
+        MIC.can_listen = (egg and mote.listen_open()) or (VOICE_AFTER_HATCH and not egg
+            and mote.state == 'awake' and mote.expr != 'hide' and not MIND.asked)
         for name, level, base, pcm in MIC.take():
-            if name == 'chunk':
+            if egg and name in ('chunk', 'listen', 'heard', 'unheard'):
+                if name == 'listen':
+                    mote.egg_listen()
+                elif name == 'heard':
+                    mote.egg_heard()
+            elif name == 'chunk':
                 MIND.stream(pcm)
             elif name in ('listen', 'heard', 'unheard'):
                 if name == 'unheard':
@@ -3091,6 +3350,8 @@ def main():
                 mote.feel_voice(name, pcm)
             else:
                 mote.feel_sound(name, level, base)
+        if not mic_always and mote.stage != 'egg' and MIC.proc:
+            mic_off()                      # hatched: no more listening
         if bowl.tick(t) == 'berry':
             mote.feel_prop('berry')
         if ball.tick(t) == 'ball':
@@ -3136,8 +3397,8 @@ def main():
             if mode == 'mic':
                 debug += ', now %d' % MIC.last           # live loudness
         debug += '   mind %s' % MIND.status()
-        if not SHOW_DEBUG:
-            debug = ''
+        if not SHOW_DEBUG or mote.stage == 'egg':
+            debug = ''                     # (the egg's prompt is down there)
         keys = [SAY_FONT and say_key(MIND), SAY_FONT and think_key(MIND, mote)]
         fading = fade is not None
         full = scene != last_scene or fading
