@@ -18,7 +18,7 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | 6 | Nap | **Done** 2026-12-08 |
 | 7 | Egg, hello, personality | **Done** 2026-12-08 (voice path needs Rose's test) |
 | 8 | Growth, days, ending | **Done** 2026-12-08 |
-| 9 | Hello through the mind | not started (optional; only if the voice path is reliable) |
+| 9 | Hello through the mind | **Done** 2026-12-09 (switch: `HELLO_MIND`) |
 
 ## Item 1: groundwork (done)
 
@@ -97,6 +97,14 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - Once it is going out, touches, light and needs are ignored, and the outside stays even if the keyboard is closed.
 - The outside is restyled: pale sky, sun (moon when dark), soft hills, a meadow with a sandy path, two round trees, a few flowers.
 - `mote leave`: pretend keyboard and light; not-yet, then the good ending and the ending screen, with screenshots. On the N810: both endings behaved, mind lines 1.7-2.0 s, 18-19 fps.
+
+## Item 9: hello through the mind (done)
+
+- While the egg hears a voice, the audio streams to the mind as in step 6. When it hatches, the hello goes to speech recognition (`trigger=heard`; no onode change). Its words become Mote's first word (sent as `first=` from then on) and a memory (`first heard "hello, little one"`); the first line starts with a hatchling's try at it ("Hel... lo?").
+- Skipped (device-only hello kept) if no words come back within `HELLO_ASR_WAIT` (6 s), if longer than 6 words, or if a word is on `HELLO_SKIP`. The personality always comes from the device's measurement.
+- Timing: the words come back about 4 s after hatching, because mote-mind also writes a reply line that isn't used; the first line follows about 2 s later (thought dots meanwhile). A mote-mind change that skips that line would save about 2 s (needs Rose's OK on onode).
+- Turn it off: `HELLO_MIND = False`.
+- Test: `mote egg /home/user/mote/hello-test.wav` plays a recorded "Hello little one" (Windows speech voice, 8 kHz) into the egg. With the mind: heard as "Hello, little one.", line "Hel... lo? Big warm sound made me come out. I talk a lot." With `nomind`: the fallback line at once.
 
 ## Not working / open
 

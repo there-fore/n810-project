@@ -115,6 +115,10 @@ HELLO_LOUD = 180           # ...above this -> loud (playful). Voice measured 50-
 # the hello -> personality (None = random)
 HELLO_PERSONALITY = {'quiet': 'shy', 'loud': 'playful', 'long': 'chatty',
                      'short': 'quiet', 'nothing': None}
+HELLO_MIND = True          # item 9: the hello goes to speech recognition (first word)
+HELLO_ASR_WAIT = 6.0       # s: no words back by then -> device-only hello (the mind also writes an unused line: ~4 s in all)
+HELLO_MAX_WORDS = 6        # longer than this isn't a hello: skipped
+HELLO_SKIP = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'kill', 'die', 'stupid', 'ugly', 'hate']
 SIZE_MIN = 0.5             # size at hatching (growth 0); full size at GROW_MAX
 SHELL_SINK = 26            # px: Mote sits this far down in its half-shell...
 DUCK = 32                  # ...and ducks this much further when petted there
@@ -312,6 +316,16 @@ FALLBACK = {
     'heard': "Your voice is soft. I like it.",
     'heard-nothing': "Hm? Was that a sound?",
 }
+
+def first_try(text):
+    # a hatchling's attempt at the first word it heard: "hello" -> "Hel... lo?"
+    w = [c for c in text.split()[0] if c.isalpha()]
+    if len(w) < 2:
+        return ''
+    w = ''.join(w).lower()
+    h = (len(w) + 1) / 2
+    return '%s... %s?' % (w[:h].capitalize(), w[h:])
+
 
 def clean(text):
     # safe inside one key=value request line
@@ -1271,6 +1285,7 @@ class Mind:
     # Mote sets mote.wants; tick() sends it, and shows the line (or the
     # fallback after MIND_WAIT) in a speech bubble.
     def __init__(self, enabled):
+        self.prefix = ''           # said before the first line ("Hel... lo?")
         self.enabled = enabled
         self.proc = None
         self.ready = False
@@ -1405,6 +1420,10 @@ class Mind:
             parts = line.split('\t')
             heard = [p[6:] for p in parts[1:] if p.startswith('heard=')]
             line = parts[0]
+            if trig == 'hello':                    # the egg's hello: only the words
+                log('mind: hello heard as %r (%.1f s)' % (heard and heard[0] or '', at - t0))
+                mote.feel_hello(heard and heard[0].strip() or None)
+                continue
             if trig == 'heard':
                 mote.feel_heard(heard and heard[0].strip() or None,
                                 line == 'error=heard nothing')
@@ -1424,9 +1443,14 @@ class Mind:
         if self.asked and t - self.asked[2] >= self.asked[3]:
             n, trig, t0, wait = self.asked
             self.asked = None
-            if trig == 'heard':
+            if trig == 'hello':
+                log('mind: no hello words in %.0f s' % wait)
+                mote.feel_hello(None)
+            elif trig == 'heard':
                 mote.feel_heard(None)
-            if n is None:
+            if trig == 'hello':
+                pass
+            elif n is None:
                 self.say(fallback(trig), trig, 'fallback, no mind')
             else:
                 self.say(fallback(trig), trig, 'fallback, no line in %.0f s' % wait)
@@ -1482,7 +1506,7 @@ class Mind:
             self.asked = (None, trig, now(), 1.0)
             log('mind: %s, not asked (%s)' % (trig, self.status()))
 
-    def ask_voice(self, pcm, mote):
+    def ask_voice(self, pcm, mote, why='heard'):
         # pcm = the end of the recording (8 kHz, 16-bit); the rest went early
         self.seq += 1
         note('ask heard')
@@ -1491,15 +1515,18 @@ class Mind:
         self.streamed = False
         if self.ready and self.write(req, pcm):
             self.sent.append(self.seq)
-            self.asked = (self.seq, 'heard', now(), MIND_WAIT_VOICE)
+            self.asked = (self.seq, why, now(), why == 'hello' and HELLO_ASR_WAIT or MIND_WAIT_VOICE)
             log('mind: asked heard (last %.1f s of speech, %d bytes)' % (
                 len(pcm) / 16000.0, len(pcm) / 2))
         else:
-            self.asked = (None, 'heard', now(), 1.0)
+            self.asked = (None, why, now(), 0.1)
             log('mind: speech, not sent (%s)' % self.status())
 
     def say(self, text, trig, source):
         t = now()
+        if trig.startswith('hatched-') and self.prefix:
+            text = self.prefix + ' ' + text             # its first word, first
+        self.prefix = ''
         self.said = (text, trig, t + SAY_TIME + SAY_PER_CHAR * len(text))
         self.last_said = t
         chirp('say')
@@ -1653,6 +1680,7 @@ class Mote:
         self.met = 0               # needs met so far (to come out of the shell)
         self.ever_empty = False    # the assessment flag (Part 4)
         self.first_word = None     # what it heard at the egg (item 9)
+        self.hello_case = None     # hatched, waiting for the hello's words
         self.gone = False          # it went out into the world: the ending (item 8)
         self.needs = [Need(*row) for row in NEEDS]
         self.need = dict([(n.name, n) for n in self.needs])
@@ -1790,8 +1818,10 @@ class Mote:
         log('egg hears a voice')
         note('egg hears')
 
-    def egg_heard(self):
-        # the hello ended: measure it (Part 3a) and hatch
+    def egg_heard(self, pcm=None):
+        # the hello ended: measure it (Part 3a), hatch, and (item 9) send it
+        # to the mind for its words
+        self.hello_pcm = pcm
         if self.hearing_t is None:
             self.hearing_t = now()
         base = (MIC and MIC.baseline()) or 1
@@ -1837,6 +1867,38 @@ class Mote:
         self.since = now()
         self.set_personality(name, 'hello ' + case)
         self.event('hatched-' + case)
+        pcm = getattr(self, 'hello_pcm', None)
+        self.hello_pcm = None
+        if case != 'nothing' and pcm and HELLO_MIND and MIND and MIND.ready \
+                and not MIND.asked:
+            # the first line waits (up to HELLO_ASR_WAIT) for the hello's words
+            self.wants = None
+            self.hello_case = case
+            MIND.ask_voice(pcm, self, 'hello')
+        elif MIND:
+            MIND.drop()                                  # forget any streamed hello
+
+    def feel_hello(self, text):
+        # the hello's words came back from the mind (None: nothing usable)
+        case, self.hello_case = self.hello_case, None
+        if text:
+            text = ' '.join(text.replace('|', ' ').replace('\t', ' ').split())
+            words = [w.strip('.,!?"\'').lower() for w in text.split()]
+            if len(words) > HELLO_MAX_WORDS or len(text) > 50:
+                log('hello words skipped (too long): %s' % text)
+                text = None
+            elif [w for w in words if w in HELLO_SKIP]:
+                log('hello words skipped (not friendly)')
+                text = None
+        if text:
+            self.first_word = text
+            self.remember('first heard "%s"' % text.lower().strip('.!?'))
+            note('first word ' + text)
+            if MIND:
+                MIND.prefix = first_try(text)
+            log('first word: %s' % text)
+        if case:
+            self.want('hatched-' + case)
 
     def outside(self):
         # out in the world (or on its way): the outside shows, keyboard or not
@@ -2889,17 +2951,21 @@ def nap_schedule():
     return steps
 
 
-def egg_schedule(quiet):
+def egg_schedule(quiet, hello=None):
     # the egg: 3 taps hatch it (or, quiet, 8 s of silence), then two needs
     # met in the shell -> it climbs out. Screenshots in /home/user/mote/snaps
     egg = 'tapat %d %d' % (W / 2, FLOOR_Y - EGG_H / 2)
     bowl = 'tapat %d %d' % (BOWL_X, FLOOR_Y - 20)
     ball = 'tapat %d %d' % (BALL_X, FLOOR_Y - 20)
     steps = [(0, '', 'lux 60'), (1, '', 'snapfull 00-egg')]
-    if not quiet:
+    if hello:
+        steps += [(2, '', 'hellofile ' + hello)]
+    elif not quiet:
         steps += [(2, '', egg), (2.3, '', 'snapfull 01-crack'), (3, '', egg),
                   (3.3, '', 'snapfull 02-cracks'), (4, '', egg)]
     h = quiet and 9 or 4.2
+    if hello:
+        h = 2.2
     steps += [(h + 0.3, '', 'snapfull 03-hatch'), (h + 2.5, '', 'snapfull 04-shell'),
               (h + 4, '', 'needs 2 2 6 6'), (h + 5, '', 'tapat %d %d' % (W / 2 - 5, FLOOR_Y - 40)),
               (h + 5.2, '', 'snapfull 05-duck'), (h + 8, '', bowl), (h + 9, '', 'snapfull 06-eat'),
@@ -3290,7 +3356,8 @@ def main():
     elif mode == 'nap':
         steps = nap_schedule()
     elif mode == 'egg':
-        steps = egg_schedule('quiet' in args)
+        hello = [a for a in args if a.endswith('.wav')]
+        steps = egg_schedule('quiet' in args, hello and hello[0] or None)
     elif mode == 'leave':
         steps = leave_schedule()
     # test steps (and the time limit) count from now: the start can take 5-9 s
@@ -3438,6 +3505,16 @@ def main():
             if name and name.startswith('snap '):
                 pygame.image.save(screen.subsurface(SNAP_AREA), '/home/user/mote/snaps/%s.bmp' % name[5:])
                 log('screenshot %s' % name[5:])
+            if name and name.startswith('hellofile ') and mote.stage == 'egg':
+                # egg test: a recorded hello, as if spoken (8 kHz 16-bit wav)
+                w = wave.open(name[10:], 'rb')
+                pcm = w.readframes(w.getnframes())
+                w.close()
+                mote.egg_listen()
+                mote.hearing_t -= 1.0
+                if MIC.levels is not None:
+                    MIC.levels += [(now(), 120)] * (len(pcm) / 1600)
+                mote.egg_heard(pcm)
             if name and name.startswith('slide '):  # leave test: pretend keyboard
                 fake_slide[0] = name[6:]
             if name == 'everempty':
@@ -3476,8 +3553,12 @@ def main():
             if egg and name in ('chunk', 'listen', 'heard', 'unheard'):
                 if name == 'listen':
                     mote.egg_listen()
+                elif name == 'chunk' and HELLO_MIND:
+                    MIND.stream(pcm)       # the mind gets the hello as it comes
                 elif name == 'heard':
-                    mote.egg_heard()
+                    mote.egg_heard(pcm)
+                elif name == 'unheard':
+                    MIND.drop()
             elif name == 'chunk':
                 MIND.stream(pcm)
             elif name in ('listen', 'heard', 'unheard'):
