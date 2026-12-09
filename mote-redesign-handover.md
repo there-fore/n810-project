@@ -15,8 +15,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | 3 | Room and needs | **Done** 2026-12-08 |
 | 4 | Mind lines for every event | **Done** 2026-12-08 |
 | 5 | Title and ending screens | **Done** 2026-12-08 |
-| 6 | Nap | next (after Rose's checkpoint decision) |
-| 7 | Egg, hello, personality | |
+| 6 | Nap | **Done** 2026-12-08 |
+| 7 | Egg, hello, personality | next |
 | 8 | Growth, days, ending | |
 | 9 | Hello through the mind | |
 
@@ -67,9 +67,21 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - `mote screens nomind`: title, fade, ending without taps, with screenshots.
 - **Until item 8, nothing sends Mote out**, so the ending screen only shows in the `screens` test.
 
+## Item 6: nap (done)
+
+- Tap the **lamp**: it switches off (grey shade) and the room dims; tap again to switch it on. Ignored while Mote is asleep.
+- Lamp off and Mote awake: a small hand and arrow bob near the light sensor, at `SENSOR_AT` (top-left corner for now: **Rose to confirm where the sensor is**).
+- Covered with the lamp off: drowsy, asleep after 2 s, and from then a **nap** runs: 8 s the first time, 5 s after (+2 s quiet). The moon crosses the window; z's float up. Then the sun rises (2 s), the room brightens, the lamp comes back on, Mote stretches: day +1, sleep to 10, growth +2, `sunrise` line.
+- Covered with the lamp on: sleeps as before, not a nap.
+- Uncovered before the nap is done: **groggy** (half-shut eyes, wavy mouth, sway, grumble), growth -1. The 3rd time: **angry** (dusty red shake), trust -2, won't nap for 20 s. Still covered 4 s after sunrise: oversleeps, groggy, growth -1.
+- Settings: `SUNRISE_TIME`, `OVERSLEEP`, `EARLY_ANGRY`, `NAP_BLOCK`, `LAMP_DIM`, `SENSOR_AT`, `NAP_GROW`.
+- `mote nap` (test): pretend light readings, lamp tap, full nap, oversleep, 3 early wakes, screenshots. All steps behaved; 20 fps awake (10 asleep, as before), about 50% CPU.
+- A nap counts even when sleep is already full (the spec gives sleep's too-much as oversleeping only).
+
 ## Not working / open
 
 - All four needs start at 5 and run at the same speed, so hunger, play and sleep go low together. As specified; can stagger if rehearsal shows it's confusing.
 - Asleep or drowsy, a tap on the bowl or ball bounces it but feeds nothing (the spec doesn't say).
 - The status line along the bottom (`SHOW_DEBUG`) is on; to ask Rose whether visitors should see it.
+- The light sensor's place for the hint arrow (`SENSOR_AT`) is a guess.
 - The old test modes (`clap`, `hide`, `voice`) need the clap/voice switches on.

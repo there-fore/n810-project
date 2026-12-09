@@ -50,6 +50,15 @@ NAP_FIRST = 8.0            # s covered (lamp off) for the 1st nap...
 NAP_LATER = 5.0            # ...and for later ones
 NAPS_TO_GROW = 2           # completed naps -> grown, asks to go outside
 GROW_MAX = 10
+NAP_GROW = 2               # growth per completed nap
+# (a nap is counted from falling asleep, 2 s after covering, with the lamp off)
+SUNRISE_TIME = 2.0         # s: after a nap the sun rises and the room brightens
+OVERSLEEP = 4.0            # s still covered after sunrise -> wakes groggy
+EARLY_ANGRY = 3            # the 3rd early wake makes it angry...
+ANGRY_TRUST = -2           # ...trust -2...
+NAP_BLOCK = 20.0           # ...and it won't nap for this many s
+LAMP_DIM = 0.4             # how dark the room is with the lamp off (0..1)
+SENSOR_AT = (14, 4)        # px: the light sensor, at the screen's edge (the hint points here)
 
 # Title and ending screens (Part 5): draft text for Rose to edit.
 # (text, font size, y, style): style b = bold, i = italic, p = the pulsing prompt
@@ -360,7 +369,7 @@ FPS_AWAKE = 20
 FPS_ASLEEP = 10
 QUIT_BOX = Rect(W - 80, 0, 80, 80)
 PROMPT_AREA = Rect(0, 0, W, 60)
-DEBUG_AREA = Rect(0, H - 40, W - 90, 40)
+DEBUG_AREA = Rect(0, H - 40, W, 40)
 
 # The look (Part 1): flat watercolour blobs on warm paper, no outlines
 PAPER = (238, 232, 220)
@@ -524,32 +533,83 @@ def paint_paper(surf, dark):
         surf.fill(mix(c, DUSK, k), Rect(x, y, s, s))
 
 
-def draw_inside(surf, dark):
-    # the room Mote lives in, drawn once per darkness level: paper wall, a
-    # peach floor band, the window and the lamp. (The bowl and the ball move,
-    # so they are drawn as props, not here.)
+WINDOW_AREA = WINDOW.inflate(24, 24)   # the window, its sill and a margin
+
+def draw_window(surf, dark, sun=None, moon=None):
+    # the window, top left: sky (darker at night), clouds by day, cross bars,
+    # a sill. sun = 0 (below the sill) .. 1 (up in its place), None = by the
+    # darkness; moon = 0 (left) .. 1 (right) across the sky, None = no moon.
+    # Drawn into the still room, and over it while the moon or sun moves.
+    win = WINDOW
+    k = dark * DUSK_MIX
+    def c(col):
+        return mix(col, DUSK, k)
+    sky = mix(SKY_DAY, SKY_NIGHT, dark)
+    surf.fill(sky, win)
+    surf.set_clip(win)
+    if sun is None and dark < 0.5:
+        sun = 1.0
+    if sun is not None:
+        sy = win.top + 36 + int((1 - sun) * (win.height - 10))
+        pygame.draw.circle(surf, c(SUN_COLOR), (win.right - 40, sy), 16)
+    if dark < 0.5:
+        for dx, dy, r in ((36, 92, 12), (52, 86, 15), (70, 93, 11)):
+            pygame.draw.circle(surf, mix(c(CLOUD_COLOR), sky, dark * 2),
+                               (win.left + dx, win.top + dy), r)
+    if moon is not None:                   # rises on the left, sets on the right
+        mx = win.left + 20 + int(moon * (win.width - 40))
+        my = win.top + 30 + int(((moon - 0.5) * 2) ** 2 * 50)
+        draw_moon(surf, mx, my, 30, sky)
+    surf.set_clip(None)
+    pygame.draw.line(surf, c(PAPER), (win.centerx, win.top), (win.centerx, win.bottom), 6)
+    pygame.draw.line(surf, c(PAPER), (win.left, win.centery), (win.right, win.centery), 6)
+    pygame.draw.rect(surf, c(SILL_COLOR), Rect(win.left - 10, win.bottom, win.width + 20, 8))
+
+
+def draw_inside(surf, dark, lamp=True):
+    # the room Mote lives in, drawn once per darkness level and lamp: paper
+    # wall, a peach floor band, the window and the lamp. (The bowl and the
+    # ball move, so they are drawn as props, not here.)
     paint_paper(surf, dark)
     k = dark * DUSK_MIX
     def c(col):
         return mix(col, DUSK, k)
     pygame.draw.rect(surf, c(FLOOR_COLOR), Rect(0, FLOOR_TOP, W, H - FLOOR_TOP))
     pygame.draw.rect(surf, c(mix(FLOOR_COLOR, PAPER, 0.5)), Rect(0, FLOOR_TOP, W, 5))
-    # window, top left: sky (darker at night), cross bars, a sill
-    win = WINDOW
-    pygame.draw.rect(surf, mix(SKY_DAY, SKY_NIGHT, dark), win)
-    if dark < 0.5:
-        pygame.draw.circle(surf, c(SUN_COLOR), (win.right - 40, win.top + 36), 16)
-        for dx, dy, r in ((36, 92, 12), (52, 86, 15), (70, 93, 11)):
-            pygame.draw.circle(surf, c(CLOUD_COLOR), (win.left + dx, win.top + dy), r)
-    pygame.draw.line(surf, c(PAPER), (win.centerx, win.top), (win.centerx, win.bottom), 6)
-    pygame.draw.line(surf, c(PAPER), (win.left, win.centery), (win.right, win.centery), 6)
-    pygame.draw.rect(surf, c(SILL_COLOR), Rect(win.left - 10, win.bottom, win.width + 20, 8))
+    draw_window(surf, dark)
     # floor lamp, right: a thin pole, a small foot, a soft yellow shade
+    # (lit: a soft glow under it; off: a grey shade)
     lx = LAMP_X
+    if lamp:
+        pygame.draw.ellipse(surf, mix(c(PAPER), LAMP_SHADE, 0.35),
+                            Rect(lx - 56, LAMP_TOP + 14, 112, 70))
     pygame.draw.line(surf, c(LAMP_POLE), (lx, LAMP_TOP + 30), (lx, FLOOR_Y - 4), 3)
     pygame.draw.ellipse(surf, c(LAMP_POLE), Rect(lx - 22, FLOOR_Y - 8, 44, 10))
-    pygame.draw.polygon(surf, c(LAMP_SHADE), [(lx - 34, LAMP_TOP + 34), (lx + 34, LAMP_TOP + 34),
-                                               (lx + 20, LAMP_TOP), (lx - 20, LAMP_TOP)])
+    shade = lamp and LAMP_SHADE or mix(LAMP_SHADE, LAMP_POLE, 0.55)
+    pygame.draw.polygon(surf, c(shade), [(lx - 34, LAMP_TOP + 34), (lx + 34, LAMP_TOP + 34),
+                                          (lx + 20, LAMP_TOP), (lx - 20, LAMP_TOP)])
+
+
+LAMP_HIT = Rect(LAMP_X - 50, LAMP_TOP - 20, 100, FLOOR_Y - LAMP_TOP + 30)
+
+def make_hint():
+    # a small hand and an arrow pointing at the light sensor (cover it):
+    # drawn once onto its own image, which bobs toward the sensor
+    s = pygame.Surface((130, 130)).convert()
+    key = (255, 0, 255)
+    s.fill(key)
+    s.set_colorkey(key)
+    ink = mix(INK, PAPER, 0.25)
+    hand = mix(EGG_COLOR, INK, 0.1)
+    # the arrow: from the hand up-left to the corner of the image
+    pygame.draw.line(s, ink, (60, 60), (10, 10), 4)
+    pygame.draw.polygon(s, ink, [(4, 4), (30, 10), (10, 30)])
+    # the hand: a palm and four fingers, reaching up-left
+    pygame.draw.ellipse(s, hand, Rect(74, 74, 40, 46))
+    for i, (x, y) in enumerate(((66, 58), (78, 52), (92, 54), (104, 62))):
+        capsule(s, hand, x + 6, y + 14, 12, int(30 - abs(i - 1.5) * 4))
+    capsule(s, hand, 118, 92, 11, 22)                 # thumb
+    return s
 
 
 # The pictures (ground rule 3): each one function, used in the room and in
@@ -1523,6 +1583,14 @@ class Mote:
         self.needs = [Need(*row) for row in NEEDS]
         self.need = dict([(n.name, n) for n in self.needs])
         self.empty_acc = 0.0       # s a need has stayed empty (growth -1 per 10 s)
+        self.lamp = True           # the floor lamp (off: the room dims, naps count)
+        self.napping = False       # asleep with the lamp off: a nap is running
+        self.nap_t0 = 0.0
+        self.nap_len = 0.0
+        self.morning = False       # just woke at sunrise: covering doesn't count yet
+        self.overslept = False
+        self.early_wakes = 0       # woken early from a nap (the 3rd -> angry)
+        self.nap_block_until = 0.0 # angry: won't nap until then
         self.seed = BLOB_SEED      # the wobble tables are made once, at start
         # a few soft blots near the edge, on the lower right (away from the wash)
         self.blots = [(random.uniform(-0.6, 1.8), random.uniform(0.7, 0.8),
@@ -1619,8 +1687,63 @@ class Mote:
         self.reach_x = max(W / 2, min(ball_x - 120, W / 2 + 50))
         self.reach_until = now() + BALL_OUT + 0.5
 
+    def tap_lamp(self):
+        # the floor lamp: off dims the room, and sleep then counts as a nap
+        if self.state not in ('awake', 'drowsy'):
+            log('lamp tapped while %s: ignored' % self.state)
+            return
+        self.lamp = not self.lamp
+        chirp('tap')
+        log('lamp %s' % (self.lamp and 'on' or 'off'))
+        note('lamp ' + (self.lamp and 'on' or 'off'))
+
+    def nap_left(self):
+        # 0 (just fell asleep) .. 1 (the nap is done): the moon's place
+        if not self.napping:
+            return None
+        return max(0.0, min(1.0, (now() - self.nap_t0) / self.nap_len))
+
+    def end_nap(self):
+        # the nap is done: the sun rises (the sensor may still be covered)
+        self.napping = False
+        self.state, self.since = 'sunrise', now()
+        log('nap done: sunrise')
+        note('sunrise')
+
+    def after_sunrise(self):
+        # the sun is up: a new day, sleep full, growth +2, a stretch
+        t = now()
+        self.state, self.since = 'awake', t
+        self.awake_since = t
+        self.lamp = True
+        self.morning, self.overslept = True, False
+        self.early_wakes = 0
+        self.naps += 1
+        self.day += 1
+        n = self.need['sleep']
+        if n.low():
+            self.grow(1, 'sleep met while low')
+        n.value, n.acc = NEED_MAX, 0.0
+        self.grow(NAP_GROW, 'nap %d done' % self.naps)
+        log('day %d begins (naps %d)' % (self.day, self.naps))
+        self.event('sunrise')
+
+    def woke_early(self):
+        # uncovered before the nap was done: groggy, or angry the 3rd time
+        self.early_wakes += 1
+        log('woken early from a nap (%d)' % self.early_wakes)
+        if self.early_wakes >= EARLY_ANGRY:
+            self.early_wakes = 0
+            self.nap_block_until = now() + NAP_BLOCK
+            self.event('angry')
+            self.change_trust(ANGRY_TRUST, 'woken again and again', False)
+            log('angry: no naps for %d s' % NAP_BLOCK)
+        else:
+            self.event('groggy')
+            self.grow(-1, 'woken early')
+
     def tick_needs(self, dt):
-        if self.state in ('asleep', 'waking'):
+        if self.state in ('asleep', 'waking', 'sunrise'):
             return
         for n in self.needs:
             crossed = n.tick(dt)
@@ -1691,11 +1814,23 @@ class Mote:
             self.want('goodnight')
         elif state == 'awake' and self.wants == 'goodnight':
             self.wants = None                            # uncovered again in time
+        old = self.state
         self.state = state
         self.since = now()
         if state == 'awake':
             self.awake_since = self.since
-        if state == 'waking':
+            if old == 'waking' and self.napping:         # uncovered too soon
+                self.napping = False
+                self.woke_early()
+        if state == 'asleep' and not self.lamp and not self.napping:
+            self.napping = True                          # a nap starts
+            self.nap_t0 = self.since
+            self.nap_len = (self.naps and NAP_LATER or NAP_FIRST) + self.nap_extra
+            log('nap starts (%.0f s)' % self.nap_len)
+            note('nap')
+        elif state == 'asleep' and self.napping:
+            log('nap goes on')                           # dark again in time
+        if state == 'waking' and not self.napping:
             chirp('wake')
             self.remember('woke up')
             self.want('wake')
@@ -1803,6 +1938,21 @@ class Mote:
             self.dark_since = None
             if self.bright_since is None:
                 self.bright_since = t
+        if self.state == 'sunrise':
+            return                                       # wakes whatever the light
+        if self.morning:
+            if self.bright_since is not None:
+                self.morning = False                     # uncovered after sunrise
+            elif self.dark_since is not None and not self.overslept \
+                    and t - max(self.dark_since, self.since) >= OVERSLEEP:
+                self.overslept = True                    # kept covered: oversleeps
+                log('overslept')
+                self.event('groggy')
+                self.grow(-1, 'overslept')
+            return
+        if self.state == 'awake' and self.dark_since is not None \
+                and t < self.nap_block_until:
+            return                                       # angry: won't nap
         if self.state == 'awake' and self.dark_since is not None:
             self.set_state('drowsy', lux)
         elif self.state == 'drowsy':
@@ -1934,6 +2084,10 @@ class Mote:
         self.last_t = t
         if self.state == 'waking' and t - self.since >= WAKE_ANIM:
             self.set_state('awake', '')
+        if self.state == 'asleep' and self.napping and t - self.nap_t0 >= self.nap_len:
+            self.end_nap()
+        if self.state == 'sunrise' and t - self.since >= SUNRISE_TIME:
+            self.after_sunrise()
         self.tick_needs(dt)
         if self.state == 'awake' and t >= self.next_blink:
             self.blink_until = t + 0.15
@@ -1982,6 +2136,8 @@ class Mote:
         t = now()
         if self.state == 'asleep':
             return 1.0
+        if self.state == 'sunrise':                      # opens as the sun comes up
+            return max(0.0, min(1.0, 1.0 - ((t - self.since) / SUNRISE_TIME - 0.5) * 2))
         if self.state == 'drowsy':
             return min(0.6, 0.3 + (t - self.since) * 0.3)
         if self.state == 'waking':
@@ -2006,13 +2162,16 @@ class Mote:
     def darkness(self):
         # 0 = awake .. 1 = asleep, for the background
         t = now()
+        low = (not self.lamp) and LAMP_DIM or 0.0       # the lamp off dims the room
         if self.state == 'asleep':
-            return min(1.0, (t - self.since) / 1.5)
+            return min(1.0, low + (t - self.since) / 1.5)
         elif self.state == 'drowsy':
-            return 0.4
+            return max(low, 0.4)
         elif self.state == 'waking':
-            return max(0.0, 1.0 - (t - self.since) / WAKE_ANIM)
-        return 0.0
+            return max(low, 1.0 - (t - self.since) / WAKE_ANIM)
+        elif self.state == 'sunrise':
+            return max(0.0, 1.0 - (t - self.since) / SUNRISE_TIME)
+        return low
 
     def background(self):
         # roughly the colour behind Mote (for things that fade into it)
@@ -2036,11 +2195,12 @@ class Mote:
         # draws Mote (not the background); returns the area it covered
         t = now()
         asleep = self.state == 'asleep'
+        curled = asleep or self.state == 'sunrise'
         calm = self.expr == 'calm'
         breath = math.sin(self.phase)
         depth = 0.03
         bw, bh = BODY_W, BODY_H
-        if asleep:
+        if curled:
             bw, bh = int(bw * 1.12), int(bh * 0.8)       # curled up, flatter
         if calm:                                         # held: settles, sinks
             k = min(1.0, (t - self.expr_since) / 0.6)
@@ -2205,7 +2365,7 @@ class Mote:
 
     def mouth(self):
         e = self.expr
-        if self.state == 'asleep':
+        if self.state in ('asleep', 'sunrise'):
             return 'flat'
         if e in ('happy', 'calm', 'hop', 'play', 'stretch'):
             return 'smile'
@@ -2424,6 +2584,23 @@ def room_schedule():
             (25, '', 'needs 6 6 2 6'), (25.5, '', 'snapfull 09-sleepy'),
             (31, '', 'needs 6 6 6 1'), (31.5, '', 'snapfull 10-lonely'),
             (36, '', 'done')]
+
+
+def nap_schedule():
+    # the nap with pretend light readings ('lux N'): lamp off, a full nap with
+    # the moon and the sunrise, oversleeping, then 3 early wakes (angry)
+    lamp = 'tapat %d %d' % (LAMP_X, LAMP_TOP + 60)
+    steps = [(0, '', 'lux 60'), (1.5, '', 'snapfull 00-day'),
+            (2, '', lamp), (2.6, '', 'snapfull 01-lampoff'),
+            (3, '', 'lux 0'), (7, '', 'snapfull 02-moon'), (11, '', 'snapfull 03-moon'),
+            (14.3, '', 'snapfull 04-sunrise'), (16.2, '', 'snapfull 05-morning'),
+            (20.5, '', 'snapfull 06-overslept'), (21, '', 'lux 60'),
+            (23, '', lamp), (23.5, '', 'lux 0'), (27, '', 'lux 60'), (28.6, '', 'snapfull 07-groggy'),
+            (30, '', 'lux 0'), (33, '', 'lux 60'),
+            (36, '', 'lux 0'), (39, '', 'lux 60'), (40.6, '', 'snapfull 08-angry'),
+            (42, '', 'lux 0'), (44, '', 'snapfull 09-blocked'), (45, '', 'lux 60'),
+            (47, '', 'done')]
+    return [(t + 5, a, b) for t, a, b in steps]     # after the 4-5 s start
 
 
 def show_look(mote, name):
@@ -2667,7 +2844,7 @@ def main():
         if a.isdigit():
             limit = int(a)
         elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
-                   'voice', 'mic', 'look', 'room', 'screens'):
+                   'voice', 'mic', 'look', 'room', 'screens', 'nap'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
     if 'fast' in args:
@@ -2706,14 +2883,19 @@ def main():
     log('wobble shapes ready in %.1f s' % (now() - t0))
     # the outside room is drawn once per darkness level, then only copied
     # so is the inside room (paper and furniture): still things, drawn once
-    rooms, insides = [], []
+    # (the inside with the lamp off is never fully bright: levels 1 and up)
+    rooms, insides = [], {}
     for i in range(ROOM_LEVELS):
         room = pygame.Surface((W, H)).convert()
         draw_room(room, i / float(ROOM_LEVELS - 1))
         rooms.append(room)
-        inside = pygame.Surface((W, H)).convert()
-        draw_inside(inside, i / float(ROOM_LEVELS - 1))
-        insides.append(inside)
+        for lamp in (True, False):
+            if lamp or i > 0:
+                inside = pygame.Surface((W, H)).convert()
+                draw_inside(inside, i / float(ROOM_LEVELS - 1), lamp)
+                insides[i, lamp] = inside
+    hint = make_hint()
+    hint_area = None
     mote = Mote()
     touch = Touch()
     log('started, lux=%s, mode %s' % (read_lux(), mode or 'free run'))
@@ -2746,9 +2928,12 @@ def main():
         steps = look_schedule()
     elif mode == 'room':
         steps = room_schedule()
+    elif mode == 'nap':
+        steps = nap_schedule()
     if steps and limit is None:
         limit = steps[-1][0] + 1
     prompt = ''
+    fake_lux = [None]                      # nap test: pretend light readings
     next_lux = next_slide = 0
     last_lux = last_scene = last_prompt = last_debug = last_area = None
     # two bubbles: what Mote says, and what it thinks (dots or a need picture)
@@ -2827,6 +3012,8 @@ def main():
                 last_active = t
                 if QUIT_BOX.collidepoint(ev.pos):
                     running = False
+                elif mote.door_k() == 0 and LAMP_HIT.collidepoint(ev.pos):
+                    mote.tap_lamp()
                 elif mote.door_k() == 0 and not (mote.body and mote.body.collidepoint(ev.pos)) \
                         and (bowl.hit(ev.pos) or ball.hit(ev.pos)):
                     # a thing in the room: the bowl feeds, the ball plays
@@ -2872,6 +3059,9 @@ def main():
             if name and name.startswith('snap '):
                 pygame.image.save(screen.subsurface(SNAP_AREA), '/home/user/mote/snaps/%s.bmp' % name[5:])
                 log('screenshot %s' % name[5:])
+            if name and name.startswith('lux '):    # nap test: a pretend light reading
+                fake_lux[0] = int(name[4:])
+                next_lux = t
             if name and name.startswith('fake clap'):
                 if name.endswith('fond'):
                     mote.trust = 8                       # fond hides for less
@@ -2883,6 +3073,8 @@ def main():
         if t >= next_lux:
             next_lux = t + LUX_EVERY
             lux = read_lux()
+            if fake_lux[0] is not None:
+                lux = fake_lux[0]
             if mode in ('test', 'door') and lux != last_lux:
                 log('lux %s -> %s' % (last_lux, lux))
             last_lux = lux
@@ -2912,14 +3104,15 @@ def main():
         k = mote.door_k()
         level = int(round(mote.darkness() * (ROOM_LEVELS - 1)))
         pk = level / float(ROOM_LEVELS - 1)              # props match the room
+        lamp = mote.lamp or level == 0
         if k >= 1:
             scene = ('room', level)
         elif k > 0:
-            scene = ('door', level, k)
+            scene = ('door', level, k, lamp)
         else:
-            scene = ('inside', level)
+            scene = ('inside', level, lamp)
         room = rooms[level]
-        inside = insides[level]
+        inside = insides[level, lamp]
 
         def paint(rect):
             rect = rect.clip(screen.get_rect())
@@ -2928,10 +3121,14 @@ def main():
             else:
                 screen.blit(inside, rect, rect)
 
-        debug = '%s  H%d P%d S%d A%d  grow %d  trust %d %s  %s' % (
+        debug = '%s  H%d P%d S%d A%d  grow %d  trust %d  %s  day %d' % (
             mote.personality, mote.need['hunger'].value, mote.need['play'].value,
             mote.need['sleep'].value, mote.need['affection'].value,
-            mote.growth, mote.trust, mote.mood(), mote.felt)
+            mote.growth, mote.trust, mote.felt, mote.day)
+        if not mote.lamp:
+            debug += '  lamp off'
+        if mote.napping:
+            debug += '  nap %d%%' % (100 * mote.nap_left())
         if mote.door:
             debug += '   door open'
         if MIC.started is not None:
@@ -2965,6 +3162,31 @@ def main():
                 paint(r)
         drawn = list(repaint)
         sprites = []
+        if k == 0 and mote.state in ('asleep', 'sunrise'):
+            # the moon crosses the window during a nap; the sun rises after it
+            if not full:
+                paint(WINDOW_AREA)
+            if mote.state == 'sunrise':
+                draw_window(screen, mote.darkness(),
+                            sun=min(1.0, (t - mote.since) / SUNRISE_TIME))
+            else:
+                draw_window(screen, mote.darkness(), moon=mote.nap_left())
+            drawn.append(WINDOW_AREA)
+        want = None
+        if k == 0 and not mote.lamp and mote.state in ('awake', 'drowsy') \
+                and not mote.morning and t >= mote.nap_block_until:
+            # lamp off, awake: a hand and an arrow point at the light sensor.
+            # It bobs in 3 steps, so it is redrawn only a few times a second
+            b = int(abs(math.sin(t * math.pi / 0.9)) * 2.99) * 4
+            want = Rect(SENSOR_AT[0] + b, SENSOR_AT[1] + b, 130, 130)
+        if want != hint_area or full:
+            if hint_area and not full:
+                paint(hint_area)
+                drawn.append(hint_area)
+            if want:
+                screen.blit(hint, want)
+                drawn.append(want)
+            hint_area = want
         if k == 0:                                       # the bowl and the ball
             for prop in props:
                 busy = prop.busy(t)
