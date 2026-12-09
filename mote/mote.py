@@ -58,6 +58,9 @@ EARLY_ANGRY = 3            # the 3rd early wake makes it angry...
 ANGRY_TRUST = -2           # ...trust -2...
 NAP_BLOCK = 20.0           # ...and it won't nap for this many s
 LAMP_DIM = 0.4             # how dark the room is with the lamp off (0..1)
+READY_DELAY = 6.0          # s after the last sunrise before it asks to go out
+GOODBYE_WAIT = 7.0         # s: the goodbye may take the mind longer (whole life)
+LEAVE_SPEED = 260          # px/s: it hops away out of the picture
 SENSOR_AT = (14, 4)        # px: the light sensor, at the screen's edge (the hint points here)
 
 # Title and ending screens (Part 5): draft text for Rose to edit.
@@ -197,7 +200,7 @@ EVENT_TABLE = {
     'ready': ev(None, 0, 'wow', 'wanted to go outside', 1,
         'you are grown and want to see what is beyond the door at the bottom edge',
         "What's out there? I think I'm ready."),
-    'not-yet': ev(None, 0, 'peek', 'was too scared to go out', 1,
+    'not-yet': ev('peekout', 2.0, 'peek', 'was too scared to go out', 1,
         'you peeked outside but felt too small and scared to go',
         "Not yet. Can I stay a little longer?"),
     'goodbye': ev('wave', 0, 'say', 'went outside', 1,
@@ -623,6 +626,17 @@ def draw_inside(surf, dark, lamp=True):
                                           (lx + 20, LAMP_TOP), (lx - 20, LAMP_TOP)])
 
 
+def make_arrow():
+    # a small arrow pointing down at the bottom edge (the keyboard slides out)
+    s = pygame.Surface((44, 46)).convert()
+    s.fill((255, 0, 255))
+    s.set_colorkey((255, 0, 255))
+    ink = mix(INK, PAPER, 0.25)
+    pygame.draw.line(s, ink, (22, 0), (22, 30), 6)
+    pygame.draw.polygon(s, ink, [(4, 24), (40, 24), (22, 45)])
+    return s
+
+
 LAMP_HIT = Rect(LAMP_X - 50, LAMP_TOP - 20, 100, FLOOR_Y - LAMP_TOP + 30)
 
 def make_hint():
@@ -827,6 +841,11 @@ LEAF = (90, 150, 90)
 POT = (180, 100, 70)
 LAMP = (240, 210, 150)
 POLE = (60, 50, 50)
+GRASS = (192, 208, 160)    # outside: the meadow...
+HILL_FAR = (170, 192, 176) # ...soft far hills...
+PATH = (234, 218, 186)     # ...a sandy path...
+TREE = (146, 178, 136)     # ...and round trees
+TRUNK = (150, 120, 100)
 
 def make_exit_sign():
     # A circled X with "exit" under it, for QUIT_BOX (tap it to quit).
@@ -849,43 +868,38 @@ def make_exit_sign():
 
 
 def draw_room(surf, dark):
-    # the outside room as Mote sees it: wall, floor, window, picture, plant,
-    # lamp. dark = 0 (awake) .. 1 (asleep) dims it toward the sleep colour.
+    # outside, in the same flat watercolour style: a pale sky, the sun (the
+    # moon when dark), soft hills, a meadow with a path, two round trees.
+    # dark = 0 (awake) .. 1 (asleep) mixes it toward dusk. Drawn once per level.
+    paint_paper(surf, dark)
+    k = dark * DUSK_MIX
     def c(col):
-        return mix(col, BG_ASLEEP, dark * 0.85)
-    surf.fill(c(WALL))
-    pygame.draw.rect(surf, c(FLOOR), Rect(0, 360, W, H - 360))
-    for x in range(-40, W + 120, 130):                   # floorboards
-        pygame.draw.line(surf, c(FLOOR_LINE), (x, 363), (x - 60, H), 2)
-    pygame.draw.line(surf, c(SKIRTING), (0, 360), (W, 360), 6)
-    pygame.draw.ellipse(surf, c(RUG), Rect(W / 2 - 220, 380, 440, 70))
-    # window with sun and a cloud, or the moon once it is dark
-    win = Rect(80, 90, 210, 170)
-    pygame.draw.rect(surf, c(FRAME), win.inflate(16, 16))
-    pygame.draw.rect(surf, mix(SKY, NIGHT_SKY, dark), win)
+        return mix(col, DUSK, k)
+    sky = mix(mix(SKY_DAY, PAPER, 0.35), SKY_NIGHT, dark)
+    pygame.draw.rect(surf, sky, Rect(0, 0, W, 300))
     if dark < 0.5:
-        pygame.draw.circle(surf, c(SUN), (win.right - 50, win.top + 45), 24)
-        for dx, dy, r in ((50, 100, 18), (72, 92, 22), (96, 102, 16)):
-            pygame.draw.circle(surf, c(CLOUD), (win.left + dx, win.top + dy), r)
+        pygame.draw.circle(surf, c(SUN_COLOR), (W - 170, 92), 34)
+        for x, y in ((150, 80), (460, 118)):
+            for dx, dy, r in ((0, 6, 18), (22, 0, 24), (46, 7, 17)):
+                pygame.draw.circle(surf, c(CLOUD_COLOR), (x + dx, y + dy), r)
     else:
-        pygame.draw.circle(surf, c(MOON), (win.right - 50, win.top + 45), 18)
-    pygame.draw.line(surf, c(FRAME), (win.centerx, win.top), (win.centerx, win.bottom), 6)
-    pygame.draw.line(surf, c(FRAME), (win.left, win.centery), (win.right, win.centery), 6)
-    pygame.draw.rect(surf, c(FRAME), Rect(win.left - 16, win.bottom + 8, win.width + 32, 10))
-    # a picture of a mountain
-    pic = Rect(370, 110, 100, 76)
-    pygame.draw.rect(surf, c(FRAME), pic.inflate(12, 12))
-    pygame.draw.rect(surf, c(SKY), pic)
-    pygame.draw.polygon(surf, c(LEAF), [(pic.left, pic.bottom), (pic.left + 40, pic.top + 20),
-                                        (pic.left + 70, pic.bottom - 20), (pic.right, pic.bottom)])
-    # plant in a pot, left
-    pygame.draw.polygon(surf, c(POT), [(110, 300), (190, 300), (178, 360), (122, 360)])
-    for dx, dy, w, h in ((-40, -60, 40, 70), (0, -90, 34, 90), (30, -55, 40, 62)):
-        pygame.draw.ellipse(surf, c(LEAF), Rect(150 + dx - w / 2, 300 + dy, w, h))
-    # floor lamp, right
-    pygame.draw.line(surf, c(POLE), (660, 180), (660, 352), 5)
-    pygame.draw.ellipse(surf, c(POLE), Rect(630, 346, 60, 14))
-    pygame.draw.polygon(surf, c(LAMP), [(620, 182), (700, 182), (680, 128), (640, 128)])
+        draw_moon(surf, W - 170, 92, 56, sky)
+    pygame.draw.ellipse(surf, c(HILL_FAR), Rect(-160, 210, 620, 220))
+    pygame.draw.ellipse(surf, c(mix(HILL_FAR, GRASS, 0.4)), Rect(330, 230, 700, 200))
+    pygame.draw.rect(surf, c(GRASS), Rect(0, 318, W, H - 318))
+    pygame.draw.ellipse(surf, c(GRASS), Rect(-60, 290, W + 120, 70))
+    pygame.draw.polygon(surf, c(PATH), [(W / 2 - 18, 300), (W / 2 + 18, 300),
+                                        (W / 2 + 200, H), (W / 2 - 200, H)])
+    for x, y, r in ((110, 250, 52), (690, 240, 46)):        # round trees
+        pygame.draw.rect(surf, c(TRUNK), Rect(x - 7, y + r - 14, 14, 70))
+        pygame.draw.circle(surf, c(TREE), (x, y), r)
+        pygame.draw.circle(surf, c(mix(TREE, (255, 255, 255), 0.2)), (x - r / 4, y - r / 4), r / 2)
+    rr = random.Random(3)                                    # a few flowers
+    for i in range(14):
+        x, y = rr.randrange(20, W - 20), rr.randrange(360, H - 50)
+        if abs(x - W / 2) < 200 * (y - 300) / (H - 300.0) + 30:
+            continue                                         # not on the path
+        pygame.draw.circle(surf, c(rr.choice((HEART, SUN_COLOR, CLOUD_COLOR))), (x, y), 4)
 
 def dist(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)
@@ -1398,6 +1412,8 @@ class Mind:
                 text = line[5:].strip()
                 if trig == 'goodnight' and 'night' not in text.lower():
                     text += ' Goodnight.'
+                if trig == 'goodbye' and 'bye' not in text.lower():
+                    text += ' Bye.'
                 self.say(text, trig, 'mind %.1f s' % (at - t0))
             elif line == 'error=heard nothing':
                 log('mind: heard nothing in the recording')
@@ -1437,7 +1453,7 @@ class Mind:
             elif t - mote.wants_t > MIND_STALE:
                 log('mind: %s dropped (out of date)' % trig)
                 mote.wants = None
-            elif trig == 'goodnight' or t - self.last_said >= MIND_GAP:
+            elif trig in ('goodnight', 'goodbye') or t - self.last_said >= MIND_GAP:
                 mote.wants = None
                 self.ask(trig, mote)
 
@@ -1459,7 +1475,7 @@ class Mind:
             req += '\tallmem=1'
         if self.ready and self.write(req):
             self.sent.append(self.seq)
-            self.asked = (self.seq, trig, now(), MIND_WAIT)
+            self.asked = (self.seq, trig, now(), trig == 'goodbye' and GOODBYE_WAIT or MIND_WAIT)
             log('mind: asked %s' % trig)
         else:
             # no mind: think for a second, then the fallback line
@@ -1519,7 +1535,7 @@ def think_key(mind, mote):
     # the lowest need (when one is low)
     if mind.asked:
         return ('think', int(now() * 3) % 3)             # the dots take turns
-    if mote.state == 'awake' and not mote.door:
+    if mote.state == 'awake' and not mote.door and not mote.outside():
         n = mote.lowest_need()
         if n:
             return ('need', n.picture)
@@ -1649,6 +1665,11 @@ class Mote:
         self.overslept = False
         self.early_wakes = 0       # woken early from a nap (the 3rd -> angry)
         self.nap_block_until = 0.0 # angry: won't nap until then
+        self.ending = None         # ready (asks to go out), outside, wave, leave
+        self.ready_at = None       # asks to go out then
+        self.go_anyway = False     # said "not yet" once: next time it goes
+        self.ending_t = 0.0
+        self.bye_until = None      # the goodbye line is shown until then
         self.seed = BLOB_SEED      # the wobble tables are made once, at start
         # a few soft blots near the edge, on the lower right (away from the wash)
         self.blots = [(random.uniform(-0.6, 1.8), random.uniform(0.7, 0.8),
@@ -1817,6 +1838,47 @@ class Mote:
         self.set_personality(name, 'hello ' + case)
         self.event('hatched-' + case)
 
+    def outside(self):
+        # out in the world (or on its way): the outside shows, keyboard or not
+        return self.ending in ('outside', 'wave', 'leave')
+
+    def go_out(self):
+        # grown and the keyboard slid out (Part 2 step 13)
+        if self.ever_empty and not self.go_anyway:
+            log('not yet: a need went empty (one more day)')
+            self.ending = None
+            self.go_anyway = True
+            self.event('not-yet')
+            return
+        log('goes outside')
+        note('goes outside')
+        self.ending, self.ending_t = 'outside', now()
+        self.set_expr('peek', PEEK_TIME)
+        chirp('wow')
+
+    def tick_ending(self, t):
+        if self.ready_at and t >= self.ready_at and self.state == 'awake' and not self.ending:
+            self.ready_at = None
+            self.ending = 'ready'
+            self.event('ready')
+        if self.ending == 'ready' and self.door and self.door_k() >= 1 \
+                and self.state == 'awake':
+            self.go_out()
+        elif self.ending == 'outside' and t - self.ending_t >= PEEK_TIME:
+            self.ending, self.ending_t = 'wave', t       # turns back and waves
+            self.event('goodbye')
+        elif self.ending == 'wave':
+            if MIND and MIND.said and MIND.said[1] == 'goodbye' and self.bye_until is None:
+                self.bye_until = MIND.said[2]
+            if (self.bye_until and t >= self.bye_until) or t - self.ending_t > 30:
+                log('hops away')
+                self.ending, self.ending_t = 'leave', t
+                self.set_expr('hop', 0)
+        elif self.ending == 'leave' and self.x >= W + 140:
+            log('gone out into the world')
+            note('gone')
+            self.gone = True
+
     def tap_lamp(self):
         # the floor lamp: off dims the room, and sleep then counts as a nap
         if self.state not in ('awake', 'drowsy'):
@@ -1857,6 +1919,8 @@ class Mote:
         self.grow(NAP_GROW, 'nap %d done' % self.naps)
         log('day %d begins (naps %d)' % (self.day, self.naps))
         self.event('sunrise')
+        if self.naps >= NAPS_TO_GROW and not self.ending:
+            self.ready_at = t + READY_DELAY              # after the sunrise line
 
     def woke_early(self):
         # uncovered before the nap was done: groggy, or angry the 3rd time
@@ -1873,7 +1937,8 @@ class Mote:
             self.grow(-1, 'woken early')
 
     def tick_needs(self, dt):
-        if self.state in ('asleep', 'waking', 'sunrise') or self.stage == 'egg':
+        if self.state in ('asleep', 'waking', 'sunrise') or self.stage == 'egg' \
+                or self.outside():
             return
         for n in self.needs:
             crossed = n.tick(dt)
@@ -1926,9 +1991,26 @@ class Mote:
         return '|'.join(['%s,%d' % (clean(m), t - s) for s, m in mems])
 
     def what(self, trig):
-        # what happened, for the mind: the event table's text (later items
-        # add details, e.g. the goodbye's favourite memories)
-        return EVENT_TABLE[trig]['what']
+        # what happened, for the mind: the event table's text; the goodbye
+        # also names its hello and its favourite things (Part 3c)
+        text = EVENT_TABLE[trig]['what']
+        if trig != 'goodbye':
+            return text
+        counts = {}
+        for _, m in self.life:
+            counts[m] = counts.get(m, 0) + 1
+        nice = ['played with the ball', 'ate a berry', 'was petted', 'held',
+                'slept and grew', 'climbed out of the shell']
+        fav = [(counts[m], m) for m in nice if m in counts]
+        fav.sort()
+        fav.reverse()
+        hello = [m for _, m in self.life if m.startswith('hatched')]
+        if hello:
+            text += '. You remember that you %s' % hello[0]
+        if fav:
+            text += '. Your favourite things: ' + ', '.join(
+                ['%s (%d times)' % (m, c) for c, m in fav[:2]])
+        return text + '. End with Bye.'
 
     def set_expr(self, expr, secs=0):
         if expr != self.expr:
@@ -2001,6 +2083,8 @@ class Mote:
             note('fright undone (keyboard)')
         log('keyboard %s (light ignored for %.1f s)' % (state, LIGHT_IGNORE))
         note('door ' + state)
+        if self.ending or self.stage == 'egg':
+            return                                       # the ending handles the door
         if self.door and self.state == 'asleep':
             log('door opened while asleep: Mote does not see it')
         elif self.door:
@@ -2021,6 +2105,8 @@ class Mote:
     def door_k(self):
         # how far the door is open on screen: 0 = inside .. 1 = the outside room
         k = (now() - self.door_t) / DOOR_WIPE
+        if self.outside():
+            return 1.0
         if self.door:
             return min(1.0, k)
         return max(0.0, 1.0 - k)
@@ -2068,7 +2154,7 @@ class Mote:
             self.dark_since = None
             if self.bright_since is None:
                 self.bright_since = t
-        if self.stage == 'egg':
+        if self.stage == 'egg' or self.outside():
             return                                       # the egg doesn't sleep
         if self.state == 'sunrise':
             return                                       # wakes whatever the light
@@ -2160,6 +2246,8 @@ class Mote:
         self.change_trust(VOICE_TRUST, 'gentle voice', False)
 
     def feel_touch(self, name, pos):
+        if self.outside():
+            return                                       # it's leaving
         if self.stage == 'egg':
             if name == 'down':
                 self.egg_tap()
@@ -2236,6 +2324,7 @@ class Mote:
             self.stage = 'out'
             log('out of the shell')
             self.event('out-shell')
+        self.tick_ending(t)
         self.shown_growth += (self.growth - self.shown_growth) * min(1.0, dt * 1.5)
         self.tick_needs(dt)
         if self.state == 'awake' and t >= self.next_blink:
@@ -2280,6 +2369,8 @@ class Mote:
         if self.stage != 'out':
             tx = W / 2                               # the egg and shell stay put
         step = 200 * dt
+        if self.ending == 'leave':                   # hops away to the right
+            tx, step = W + 300, LEAVE_SPEED * dt
         self.x += max(-step, min(step, tx - self.x))
 
     def lid(self):
@@ -2326,8 +2417,8 @@ class Mote:
 
     def background(self):
         # roughly the colour behind Mote (for things that fade into it)
-        if self.door:
-            return mix(WALL, BG_ASLEEP, self.darkness() * 0.85)
+        if self.door or self.outside():
+            return mix(GRASS, DUSK, self.darkness() * DUSK_MIX)
         return mix(PAPER, DUSK, self.darkness() * DUSK_MIX)
 
     def body_color(self):
@@ -2423,6 +2514,8 @@ class Mote:
         if asleep and t - self.stir_since < STIR_TIME:   # stirs: rolls a little
             k = (t - self.stir_since) / STIR_TIME
             shake = int(math.sin(k * math.pi * 2) * 14 * (1 - k))
+        if self.expr == 'wave':                          # rocks side to side: bye!
+            lean = int(math.sin((t - self.expr_since) * 2 * math.pi * 1.2) * 12)
         if self.expr == 'groggy':                        # slow sway
             lean = int(math.sin((t - self.expr_since) * math.pi * 0.8) * 6)
         cx = int(self.x + lean + shake)
@@ -2505,12 +2598,14 @@ class Mote:
             look = [int(6 * math.sin((t - self.expr_since) * 2 * math.pi / 0.5)), -2]
         elif self.expr == 'ugh':                         # turns away
             look = [int(bw * 0.12), 1]
+        elif self.ending == 'ready' and not self.finger and int(t / 1.5) % 2 == 0:
+            look = [0, 4]                                # glances at the bottom edge
         ex0, ey0 = cx + look[0], ey + look[1]
         ex0 = max(cx - bw / 4, min(cx + bw / 4, ex0))
         e = self.expr
         for side in (-1, 1):
             ex = ex0 + side * gap
-            if e in ('happy', 'eat', 'hop', 'play'):       # ^ ^
+            if e in ('happy', 'eat', 'hop', 'play', 'wave'):   # ^ ^
                 pygame.draw.lines(screen, ink, 0, [(ex - ew, ey0 + eh / 4),
                     (ex, ey0 - eh / 3), (ex + ew, ey0 + eh / 4)], lw)
             elif e == 'calm' or (e == 'stretch' and lid < 0.95):   # u u
@@ -2553,7 +2648,7 @@ class Mote:
         e = self.expr
         if self.state in ('asleep', 'sunrise'):
             return 'flat'
-        if e in ('happy', 'calm', 'hop', 'play', 'stretch'):
+        if e in ('happy', 'calm', 'hop', 'play', 'stretch', 'wave'):
             return 'smile'
         if e in ('sad', 'annoyed', 'hide'):
             return 'frown'
@@ -2813,6 +2908,19 @@ def egg_schedule(quiet):
     return steps
 
 
+def leave_schedule():
+    # grown: a need went empty once, so the 1st time it says not yet; the
+    # 2nd time it goes out, waves, says goodbye and leaves -> the ending
+    return [(0, '', 'lux 60'), (0.5, '', 'growth 6'), (0.6, '', 'everempty'),
+            (1, '', 'ready'), (3, '', 'snapfull 00-ready'),
+            (5, '', 'slide open'), (6.4, '', 'snapfull 01-notyet'),
+            (9, '', 'slide closed'), (10, '', 'ready'), (12, '', 'snapfull 02-ready2'),
+            (13, '', 'slide open'), (13.3, '', 'snapfull 03-door'),
+            (15, '', 'snapfull 04-outside'), (17.5, '', 'snapfull 05-wave'),
+            (21, '', 'snapfull 06-goodbye'), (27, '', 'snapfull 07-later'),
+            (29.5, '', 'snapfull 08-leave'), (31, '', 'snapfull 09-leave'), (60, '', 'done')]
+
+
 def show_look(mote, name):
     # look mode: set one personality, expression or state
     if mote.state != 'awake':
@@ -2993,7 +3101,7 @@ def draw_shell(surf, cx, bottom, h, k=0.0):
     return Rect(cx - w / 2 - 4, bottom - rim - 10, w + 8, rim + 14)
 
 
-def text_screen(screen, clock, lines, timeout=None, egg=False, values=None):
+def text_screen(screen, clock, lines, timeout=None, egg=False, values=None, fade_from=None):
     # the title and ending screens: centred lines on the paper, a pulsing
     # prompt, tap to go on. Returns 'tap', 'timeout' or 'quit', and the
     # screen's still image (for the fade into the room)
@@ -3014,6 +3122,16 @@ def text_screen(screen, clock, lines, timeout=None, egg=False, values=None):
             continue
         img = font.render(text, 1, TEXT)
         still.blit(img, (W / 2 - img.get_width() / 2, y - img.get_height() / 2))
+    if fade_from:                          # fades in over the last picture
+        f0 = now()
+        while now() - f0 < FADE_TIME:
+            still.set_alpha(int(255 * (now() - f0) / FADE_TIME))
+            screen.blit(fade_from, (0, 0))
+            screen.blit(still, (0, 0))
+            pygame.display.flip()
+            clock.tick(FPS_AWAKE)
+        still.set_alpha(None)
+        pygame.event.get()                 # taps during the fade don't count
     screen.blit(still, (0, 0))
     screen.blit(EXIT_SIGN, QUIT_BOX)
     pygame.display.flip()
@@ -3079,7 +3197,7 @@ def main():
         if a.isdigit():
             limit = int(a)
         elif a in ('test', 'touch', 'annoy', 'hold', 'door', 'clap', 'hide', 'show', 'mind',
-                   'voice', 'mic', 'look', 'room', 'screens', 'nap', 'egg'):
+                   'voice', 'mic', 'look', 'room', 'screens', 'nap', 'egg', 'leave'):
             mode = a
     raw = 'raw' in args            # log every touch event pygame delivers
     if 'fast' in args:
@@ -3173,6 +3291,8 @@ def main():
         steps = nap_schedule()
     elif mode == 'egg':
         steps = egg_schedule('quiet' in args)
+    elif mode == 'leave':
+        steps = leave_schedule()
     # test steps (and the time limit) count from now: the start can take 5-9 s
     t_run = now()
     steps = [(st + t_run, a, b) for st, a, b in steps]
@@ -3182,6 +3302,7 @@ def main():
         limit = steps[-1][0] + 1
     prompt = ''
     fake_lux = [None]                      # nap test: pretend light readings
+    fake_slide = [None]                    # leave test: pretend keyboard
     next_lux = next_slide = 0
     last_lux = last_scene = last_prompt = last_debug = last_area = None
     # two bubbles: what Mote says, and what it thinks (dots or a need picture)
@@ -3194,19 +3315,21 @@ def main():
     # go straight to the room.
     app = mode in (None, 'screens') and 'title' or 'room'
     fade, fade_t = None, 0.0               # the title, fading into the room
+    last_picture = None                    # the room as Mote left (the ending fades in)
+    arrow, arrow_area = make_arrow(), None
     last_active = now()                    # someone touched it or covered it
     running = True
     while running:
         t = now()
         if app != 'room':
-            test = mode == 'screens' and 2.5 or None   # screens test: no taps needed
+            test = mode in ('screens', 'leave') and 2.5 or None   # tests: no taps needed
             if app == 'title':
                 if not mic_always:
                     mic_on()               # learns the room's level for the hello
                 got, still = text_screen(screen, clock, TITLE_LINES, test, egg=True)
             else:
                 got, still = text_screen(screen, clock, ENDING_LINES, test or ENDING_TIMEOUT,
-                                         values={'count': read_count()})
+                                         values={'count': read_count()}, fade_from=last_picture)
             if test:
                 pygame.image.save(screen, '/home/user/mote/snaps/%s.bmp' % app)
                 if app == 'ending':
@@ -3243,7 +3366,11 @@ def main():
         if mote.state != 'awake' or mote.door:
             last_active = t                # covering the sensor, the keyboard out
         if mote.gone:
-            app = 'ending'                 # it went out into the world (item 8)
+            app = 'ending'                 # it went out into the world
+            if mode is None:
+                bump_count()               # (tests don't count)
+            last_picture = pygame.Surface((W, H)).convert()
+            last_picture.blit(screen, (0, 0))
             continue
         felt = []
         for ev in pygame.event.get():
@@ -3311,6 +3438,15 @@ def main():
             if name and name.startswith('snap '):
                 pygame.image.save(screen.subsurface(SNAP_AREA), '/home/user/mote/snaps/%s.bmp' % name[5:])
                 log('screenshot %s' % name[5:])
+            if name and name.startswith('slide '):  # leave test: pretend keyboard
+                fake_slide[0] = name[6:]
+            if name == 'everempty':
+                mote.ever_empty = True
+            if name and name.startswith('growth '):
+                mote.growth = int(name[7:])
+            if name == 'ready':                     # as if grown after its naps
+                mote.naps = max(mote.naps, NAPS_TO_GROW)
+                mote.ready_at = now()
             if name and name.startswith('lux '):    # nap test: a pretend light reading
                 fake_lux[0] = int(name[4:])
                 next_lux = t
@@ -3321,7 +3457,7 @@ def main():
 
         if t >= next_slide:
             next_slide = t + SLIDE_EVERY
-            mote.feel_slide(read_slide())
+            mote.feel_slide(fake_slide[0] or read_slide())
         if t >= next_lux:
             next_lux = t + LUX_EVERY
             lux = read_lux()
@@ -3397,7 +3533,7 @@ def main():
             if mode == 'mic':
                 debug += ', now %d' % MIC.last           # live loudness
         debug += '   mind %s' % MIND.status()
-        if not SHOW_DEBUG or mote.stage == 'egg':
+        if not SHOW_DEBUG or mote.stage == 'egg' or mote.ending == 'ready':
             debug = ''                     # (the egg's prompt is down there)
         keys = [SAY_FONT and say_key(MIND), SAY_FONT and think_key(MIND, mote)]
         fading = fade is not None
@@ -3448,6 +3584,19 @@ def main():
                 screen.blit(hint, want)
                 drawn.append(want)
             hint_area = want
+        want = None
+        if k == 0 and mote.ending == 'ready':
+            # grown: a small arrow at the bottom edge, where the keyboard comes out
+            b = int(abs(math.sin(t * math.pi / 0.9)) * 2.99) * 3
+            want = Rect(W / 2 - 22, H - 50 + b, 44, 46)
+        if want != arrow_area or full:
+            if arrow_area and not full:
+                paint(arrow_area)
+                drawn.append(arrow_area)
+            if want:
+                screen.blit(arrow, want)
+                drawn.append(want)
+            arrow_area = want
         if k == 0:                                       # the bowl and the ball
             for prop in props:
                 busy = prop.busy(t)

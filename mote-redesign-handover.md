@@ -17,8 +17,8 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 | 5 | Title and ending screens | **Done** 2026-12-08 |
 | 6 | Nap | **Done** 2026-12-08 |
 | 7 | Egg, hello, personality | **Done** 2026-12-08 (voice path needs Rose's test) |
-| 8 | Growth, days, ending | next |
-| 9 | Hello through the mind | |
+| 8 | Growth, days, ending | **Done** 2026-12-08 |
+| 9 | Hello through the mind | not started (optional; only if the voice path is reliable) |
 
 ## Item 1: groundwork (done)
 
@@ -89,6 +89,15 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - `mote egg` (3 taps) and `mote egg quiet` (silence): pretend light, screenshots. 18 fps while the egg listens (mic on), 19.5-20 fps after, 60-65% CPU.
 - **Not tested: speaking to the egg** (I can't from here). Rose: run `mote fast`, tap the title, say hello, then read the `hatched:` line in the newest log in `/home/user/mote/logs`.
 
+## Item 8: growth, days, ending (done)
+
+- Size follows growth (built in item 7). After `NAPS_TO_GROW` naps (2; 1 in `mote fast`), 6 s after the sunrise line, Mote is **ready**: `ready` line, it glances at the bottom edge, a small arrow bobs there (the status line hides meanwhile).
+- Keyboard out when ready: **good** (no need ever went empty) -> the outside shows, Mote looks around, turns and waves (`^ ^`, rocking), says the **goodbye**, hops off to the right, and the ending screen fades in (count +1; tests don't count). **Not yet** (a need went empty once) -> it peeks and shrinks back, `not-yet` line; after the next nap it asks again and goes out regardless.
+- The goodbye asks the mind with its whole life (`allmem=1`), the hello it hatched to and its two most frequent favourite things (ball, berry, petted, held, naps), waits up to 7 s, and adds "Bye." if missing. Fallback: "Thank you for the warm things. Bye."
+- Once it is going out, touches, light and needs are ignored, and the outside stays even if the keyboard is closed.
+- The outside is restyled: pale sky, sun (moon when dark), soft hills, a meadow with a sandy path, two round trees, a few flowers.
+- `mote leave`: pretend keyboard and light; not-yet, then the good ending and the ending screen, with screenshots. On the N810: both endings behaved, mind lines 1.7-2.0 s, 18-19 fps.
+
 ## Not working / open
 
 - All four needs start at 5 and run at the same speed, so hunger, play and sleep go low together. As specified; can stagger if rehearsal shows it's confusing.
@@ -97,4 +106,5 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - The light sensor's place for the hint arrow (`SENSOR_AT`) is a guess.
 - The hello thresholds (`HELLO_QUIET`, `HELLO_LOUD`) come from October's quiet-booth numbers; tune them in the showcase room.
 - Test steps now count from when the room appears (startup takes 5-9 s with the mind connecting).
+- Before the showcase run a full `mote fast` and a full `mote` with real hands: I could only drive the steps with pretend light and keyboard readings. (Where the N810 is now the sensor reads 0, so it would fall asleep at once.)
 - The old test modes (`clap`, `hide`, `voice`) need the clap/voice switches on.
