@@ -1,0 +1,23 @@
+# llamatalk on onode: speech recognition, Gemma 4 E2B and speech servers
+# (127.0.0.1 ports 8091-8093) for Mote's mind and voice. Starts at boot,
+# after Ollama has loaded gemma4:e4b, and restarts if a server stops.
+# Installed as /etc/systemd/system/llamatalk.service
+# (copy in n810-project/onode/llamatalk).
+#   sudo systemctl status|start|stop|restart llamatalk
+[Unit]
+Description=llamatalk servers (speech recognition, Gemma E2B, speech) on 127.0.0.1:8091-8093
+After=network.target ollama-warmup.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/llamatalk
+ExecStart=/home/ubuntu/llamatalk/run.sh
+Restart=on-failure
+RestartSec=10
+# a crashed server must not leave a multi-GB core file
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -6,20 +6,44 @@
 #   out: line=It's bright. Is someone there?      (or error=...)
 # Memories are "what,seconds ago" joined by "|". A request with trigger=hello
 # is answered with "ready" without asking the model.
+# trigger=heard carries audio=<bytes>, and that many bytes of raw 8 kHz mono
+# 16-bit audio follow the line. It is recognized (Qwen3-ASR, 127.0.0.1:8091)
+# and answered; the reply also says what was heard:
+#   out: line=You sound kind. Hello?<TAB>heard=Hi Mote, it's okay.
+# To be quicker over a slow link the N810 sends the audio half size (8-bit
+# mu-law) and while the person is still talking: each "chunk=<bytes>" line is
+# followed by that much audio and gets no answer; "drop=1" forgets it (they
+# stopped being heard); then trigger=heard carries ulaw=<bytes> for the rest.
+# The audio is only kept in memory.
 # Gemma 4 E2B (llamatalk, 127.0.0.1:8092) writes the lines. Mote knows no
 # facts, only its memories, so whatever it invents reads as a hatchling's guess.
+# Redesign (Dec 2026): a request may carry its own event, so the N810 can add
+# events without changing this file:
+#   what=<what just happened>  example=<one line in the right voice>
+# and the state: personality, needs (name:value,...), day, first (the first
+# thing it heard). With allmem=1 every memory is used, not the 3 newest (the
+# goodbye, made from its whole life).
+# trigger=heard with wordsonly=1 (the hello at the egg) answers with what was
+# heard only, without a line:  out: line=<TAB>heard=hello little one
 import json
 import re
 import sys
 import time
 import urllib.request
+import uuid
+import warnings
+
+warnings.simplefilter("ignore", DeprecationWarning)
+import audioop        # deprecated since Python 3.11, still in 3.12 (Ubuntu 24.04)
 
 URL = "http://127.0.0.1:8092/v1/chat/completions"
-TIMEOUT = 10          # s; the N810 gives up after 4 s anyway
+ASR_URL = "http://127.0.0.1:8091/v1/audio/transcriptions"
+TIMEOUT = 10          # s; the N810 gives up after 4 s (8 s for speech)
 MAX_WORDS = 12
+MAX_AUDIO = 8000 * 2 * 10   # bytes: 10 s at 8 kHz
 
 SYSTEM = (
-    "You are Mote, a tiny shy creature that has just hatched inside an old tablet. "
+    "You are Mote, a tiny creature that has just hatched inside an old tablet. "
     "You know only what you have felt. You don't know the names of things, so you "
     "describe them by how they feel. Talk like a wide-eyed small child: first person, "
     "present tense, 12 words at most, plain ASCII, no emoji, no quotes. "
@@ -44,7 +68,21 @@ TRIGGERS = {
                  ["A door! It's dim out there. Is outside sleeping?", "So many shadows. I'll watch from here."]),
     "goodnight": ("the light is going away and you are falling asleep. Say goodnight and remember one thing from today",
                   ["You held me today. Goodnight.", "The loud thing scared me, but you stayed. Night."]),
+    # %s is what was heard. Mote barely knows words, so it answers the feeling
+    "heard": ('the one holding you spoke to you and said: "%s". You only half know words, '
+              "so answer how it made you feel, and maybe repeat a word you liked",
+              ["Your voice is soft. Say it again?", "Okay... okay. I like that word."]),
 }
+
+# how each personality talks (set by the visitor's hello on the N810)
+PERSONALITY = {
+    "shy": "You are shy and gentle, and speak softly.",
+    "playful": "You are bouncy and playful, and love games.",
+    "chatty": "You are chatty and curious about everything.",
+    "quiet": "You are calm and quiet, and like small things.",
+}
+NEED_WORDS = {"hunger": "hungry", "play": "wiggly and bored", "sleep": "sleepy",
+              "affection": "lonely"}
 
 ASCII = str.maketrans({
     "‘": "'", "’": "'", "“": '"', "”": '"',
@@ -52,14 +90,42 @@ ASCII = str.maketrans({
 })
 
 
-def describe(mem):
-    # the 3 newest memories, newest first
+def describe(mem, everything=False):
+    # the 3 newest memories, newest first; or, for a goodbye, all of them in
+    # order, with repeats in a row merged
     out = []
     for m in mem.split("|"):
         if "," in m:
             what, ago = m.rsplit(",", 1)
-            out.append("%s (%s s ago)" % (what.strip(), ago.strip()))
+            if everything:
+                if not out or out[-1] != what.strip():
+                    out.append(what.strip())
+            else:
+                out.append("%s (%s s ago)" % (what.strip(), ago.strip()))
+    if everything:
+        return "; ".join(out) or "nothing yet"
     return "; ".join(list(reversed(out))[:3]) or "nothing yet"
+
+
+def state(req):
+    # the extra state from the redesign (empty for old requests)
+    out = []
+    p = PERSONALITY.get(req.get("personality", ""))
+    if p:
+        out.append(p)
+    low = []
+    for pair in req.get("needs", "").split(","):
+        if ":" in pair:
+            name, v = pair.split(":", 1)
+            if name in NEED_WORDS and v.isdigit() and int(v) <= 3:
+                low.append(NEED_WORDS[name])
+    if low:
+        out.append("Right now you feel %s." % " and ".join(low))
+    if req.get("first"):
+        out.append('The first thing you ever heard was "%s".' % req["first"].replace('"', "'"))
+    if req.get("day"):
+        out.append("This is day %s of your life." % req["day"])
+    return " ".join(out)
 
 
 def tidy(text):
@@ -73,15 +139,51 @@ def tidy(text):
     return text
 
 
-def ask(req):
+def wav16k(pcm):
+    # 8 kHz N810 audio -> a 16 kHz WAV, louder (the N810's peaks are quiet)
+    g, _ = audioop.ratecv(pcm, 2, 1, 8000, 16000, None)
+    peak = audioop.max(g, 2) or 1
+    g = audioop.mul(g, 2, min(8.0, 20000.0 / peak))
+    le = lambda n, k: n.to_bytes(k, "little")
+    head = (b"RIFF" + le(36 + len(g), 4) + b"WAVEfmt " + le(16, 4) + le(1, 2) + le(1, 2) +
+            le(16000, 4) + le(32000, 4) + le(2, 2) + le(16, 2) + b"data" + le(len(g), 4))
+    return head + g
+
+
+def recognize(pcm):
+    b = uuid.uuid4().hex
+    body = (("--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nasr\r\n"
+             "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"u.wav\"\r\n"
+             "Content-Type: audio/wav\r\n\r\n" % (b, b)).encode() + wav16k(pcm) +
+            ("\r\n--%s--\r\n" % b).encode())
+    r = urllib.request.urlopen(urllib.request.Request(
+        ASR_URL, data=body, headers={"Content-Type": "multipart/form-data; boundary=" + b}),
+        timeout=TIMEOUT)
+    text = json.load(r).get("text", "")
+    if "<asr_text>" in text:                     # "language English<asr_text>..."
+        text = text.split("<asr_text>", 1)[1]
+    text = re.sub(r"\s+", " ", text.translate(ASCII)).strip()
+    # it doesn't know the name: "Hey, little moat."
+    return re.sub(r"\b(moat|moats|mote|moot)\b", "Mote", text, flags=re.I)
+
+
+def ask(req, heard=None):
     trigger = req.get("trigger", "")
-    if trigger not in TRIGGERS:
+    if trigger in TRIGGERS:
+        what, examples = TRIGGERS[trigger]
+    elif req.get("what"):
+        what = req["what"]
+        examples = req.get("example") and [req["example"]] or []
+    else:
         raise ValueError("unknown trigger %r" % trigger)
-    what, examples = TRIGGERS[trigger]
-    user = ("Just now %s.\nYou feel %s. You remember: %s.\n"
+    if heard is not None:
+        what = what % heard.replace('"', "'")
+    everything = req.get("allmem") == "1"
+    user = ("Just now %s.\nYou feel %s. %s\nYou remember: %s.\n"
             "Say one line about what just happened. Lines like these fit: %s" % (
-                what, req.get("mood", "?"), describe(req.get("memories", "")),
-                " / ".join(examples)))
+                what, req.get("mood", "?"), state(req),
+                describe(req.get("memories", ""), everything),
+                " / ".join(examples) or "-"))
     body = {"messages": [{"role": "system", "content": SYSTEM},
                          {"role": "user", "content": user}],
             "max_tokens": 40, "temperature": 0.8}
@@ -91,21 +193,61 @@ def ask(req):
     return tidy(json.load(r)["choices"][0]["message"]["content"])
 
 
+def answer(req, pcm):
+    # returns the reply line to print
+    heard = None
+    try:
+        if req.get("trigger") == "heard":
+            if not pcm or len(pcm) > MAX_AUDIO:
+                raise ValueError("audio missing or too long")
+            heard = recognize(pcm)
+            if not re.search(r"[A-Za-z]", heard):
+                return "error=heard nothing\theard="
+            if req.get("wordsonly") == "1":
+                return "line=\theard=%s" % heard.replace("\t", " ")
+        line = ask(req, heard)
+        if heard is None:
+            return "line=%s" % line
+        return "line=%s\theard=%s" % (line, heard.replace("\t", " "))
+    except Exception as e:
+        out = "error=%s" % str(e).replace("\n", " ").replace("\t", " ")[:200]
+        if heard is not None:
+            out += "\theard=" + heard
+        return out
+
+
 def main():
-    for raw in sys.stdin:
-        raw = raw.strip()
+    inp = sys.stdin.buffer
+    early = b""                                  # mu-law sent while they talk
+    while True:
+        raw = inp.readline()
+        if not raw:
+            break
+        raw = raw.decode("ascii", "replace").strip()
         if not raw:
             continue
         req = dict(p.split("=", 1) for p in raw.split("\t") if "=" in p)
+        pcm = None
+        size = req.get("audio") or req.get("ulaw") or req.get("chunk")
+        if size:
+            n = int(size)
+            data = inp.read(n)                   # always read it, to stay in step
+            if len(data) < n:
+                break
+            if "chunk" in req:
+                early = (early + data)[-MAX_AUDIO // 2:]
+                continue
+            if "ulaw" in req:
+                data, early = audioop.ulaw2lin(early + data, 2), b""
+            pcm = data
+        if "drop" in req:
+            early = b""
+            continue
         if req.get("trigger") == "hello":
             print("ready", flush=True)
             continue
         t = time.time()
-        try:
-            line = ask(req)
-            print("line=%s" % line, flush=True)
-        except Exception as e:
-            print("error=%s" % str(e).replace("\n", " ")[:200], flush=True)
+        print(answer(req, pcm), flush=True)
         sys.stderr.write("%.1f s %s\n" % (time.time() - t, req.get("trigger")))
 
 
