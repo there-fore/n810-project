@@ -1,0 +1,9 @@
+#!/bin/sh
+# Ask the local Gemma model one question on onode; prints plain text, fast.
+# Usage: ask what is a Nokia N810?
+# For file or agent tasks, use: agent <task>
+if [ -z "$*" ]; then
+    echo "usage: ask <question>"
+    exit 1
+fi
+echo "$*" | ssh onode2 /usr/local/bin/n810-ask

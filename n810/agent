@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run a file or coding task with OpenCode on onode (slower than ask).
+# Usage: agent show me the files in this folder
+if [ -z "$*" ]; then
+    echo "usage: agent <task>"
+    exit 1
+fi
+echo "$*" | ssh onode2 /usr/local/bin/n810-agent

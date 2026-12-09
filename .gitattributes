@@ -3,3 +3,5 @@
 mote/mote-mind text eol=lf
 *.desktop text eol=lf
 *.service text eol=lf
+n810/** text eol=lf
+onode/** text eol=lf
