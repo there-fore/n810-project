@@ -106,12 +106,17 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 - Turn it off: `HELLO_MIND = False`.
 - Test: `mote egg /home/user/mote/hello-test.wav` plays a recorded "Hello little one" (Windows speech voice, 8 kHz) into the egg. With the mind: heard as "Hello, little one.", line "Hel... lo? Big warm sound made me come out. I talk a lot." With `nomind`: the fallback line at once. A real room sound reaching the egg first was recognized as no words, and the device-only line was used, as intended.
 
+## Rehearsal 1 fixes (2026-12-09, before class)
+
+- Rose's notes: low sleep now always says "I'm getting sleepy... can you turn off the lights?" (fixed line, `say=2` in the event table); lamp off shows an arrow pointing straight up at the top-left corner with "light sensor"; an early wake always says "I need more sleep." (`woke-early`); the ball has a soft highlight instead of the white stripe (it read as a slash).
+- From the log: growth kept dropping back to 0 in fast mode because a need staying empty cost -1 every 2.5 s; now -1 per 20 s of real time (`EMPTY_GROW_EVERY`). Lines queued before going out were said instead of the goodbye, and the goodbye took over 7 s (whole life, repeats included): now only the goodbye is said once it goes out, the goodbye sends each memory once (newest 20), and waits up to 10 s. Retested: goodbye in 1.9 s.
+- The lamp switches back on at sunrise (a new day), so the next nap needs the lamp off again; the sleepy line asks for it.
+
 ## Not working / open
 
 - All four needs start at 5 and run at the same speed, so hunger, play and sleep go low together. As specified; can stagger if rehearsal shows it's confusing.
 - Asleep or drowsy, a tap on the bowl or ball bounces it but feeds nothing (the spec doesn't say).
 - The status line along the bottom (`SHOW_DEBUG`) is on; to ask Rose whether visitors should see it.
-- The light sensor's place for the hint arrow (`SENSOR_AT`) is a guess.
 - The hello thresholds (`HELLO_QUIET`, `HELLO_LOUD`) come from October's quiet-booth numbers; tune them in the showcase room.
 - Test steps now count from when the room appears (startup takes 5-9 s with the mind connecting).
 - Before the showcase run a full `mote fast` and a full `mote` with real hands: I could only drive the steps with pretend light and keyboard readings. (Where the N810 is now the sensor reads 0, so it would fall asleep at once.)

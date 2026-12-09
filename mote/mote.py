@@ -50,6 +50,7 @@ NAP_FIRST = 8.0            # s covered (lamp off) for the 1st nap...
 NAP_LATER = 5.0            # ...and for later ones
 NAPS_TO_GROW = 2           # completed naps -> grown, asks to go outside
 GROW_MAX = 10
+EMPTY_GROW_EVERY = 20.0    # s a need stays empty -> growth -1
 NAP_GROW = 2               # growth per completed nap
 # (a nap is counted from falling asleep, 2 s after covering, with the lamp off)
 SUNRISE_TIME = 2.0         # s: after a nap the sun rises and the room brightens
@@ -59,9 +60,9 @@ ANGRY_TRUST = -2           # ...trust -2...
 NAP_BLOCK = 20.0           # ...and it won't nap for this many s
 LAMP_DIM = 0.4             # how dark the room is with the lamp off (0..1)
 READY_DELAY = 6.0          # s after the last sunrise before it asks to go out
-GOODBYE_WAIT = 7.0         # s: the goodbye may take the mind longer (whole life)
+GOODBYE_WAIT = 10.0        # s: the goodbye may take the mind longer (whole life)
 LEAVE_SPEED = 260          # px/s: it hops away out of the picture
-SENSOR_AT = (14, 4)        # px: the light sensor, at the screen's edge (the hint points here)
+SENSOR_AT = (8, 2)         # px: the hint's top-left: its arrow points up at the light sensor
 
 # Title and ending screens (Part 5): draft text for Rose to edit.
 # (text, font size, y, style): style b = bold, i = italic, p = the pulsing prompt
@@ -142,9 +143,9 @@ EVENT_TABLE = {
     'low-play': ev(None, 0, None, 'felt wiggly', 1,
         'you feel wiggly. Ask to play with the round bouncy thing on the floor',
         "Something round over there. Can I?"),
-    'low-sleep': ev(None, 0, None, 'felt sleepy', 1,
+    'low-sleep': ev(None, 0, None, 'felt sleepy', 2,          # 2 = always this line
         'you feel very sleepy. Ask for the tall light to go off so you can sleep',
-        "I'm so sleepy. Can the light go off?"),
+        "I'm getting sleepy... can you turn off the lights?"),
     'low-affection': ev(None, 0, None, 'felt lonely', 1,
         'you feel lonely. Ask to be stroked gently',
         "Will you pet me? Just a little?"),
@@ -192,6 +193,8 @@ EVENT_TABLE = {
     'out-shell': ev('hop', 1.0, 'wow', 'climbed out of the shell', 1,
         'you climbed out of your eggshell onto the big floor for the first time',
         "I'm out! The floor is so big."),
+    'woke-early': ev('groggy', 4.0, 'grumble', 'woke up too early', 2, '',
+        "I need more sleep."),
     'groggy': ev('groggy', 4.0, 'grumble', 'woke up too early', 1,
         'you were woken up too early and feel groggy and grumpy',
         "Why is it so dark in here?"),
@@ -654,22 +657,20 @@ def make_arrow():
 LAMP_HIT = Rect(LAMP_X - 50, LAMP_TOP - 20, 100, FLOOR_Y - LAMP_TOP + 30)
 
 def make_hint():
-    # a small hand and an arrow pointing at the light sensor (cover it):
-    # drawn once onto its own image, which bobs toward the sensor
-    s = pygame.Surface((130, 130)).convert()
+    # an arrow pointing straight up at the light sensor (top-left corner),
+    # with "light sensor" in small letters: cover it to sleep. Drawn once.
+    s = pygame.Surface((170, 84)).convert()
     key = (255, 0, 255)
     s.fill(key)
     s.set_colorkey(key)
-    ink = mix(INK, PAPER, 0.25)
-    hand = mix(EGG_COLOR, INK, 0.1)
-    # the arrow: from the hand up-left to the corner of the image
-    pygame.draw.line(s, ink, (60, 60), (10, 10), 4)
-    pygame.draw.polygon(s, ink, [(4, 4), (30, 10), (10, 30)])
-    # the hand: a palm and four fingers, reaching up-left
-    pygame.draw.ellipse(s, hand, Rect(74, 74, 40, 46))
-    for i, (x, y) in enumerate(((66, 58), (78, 52), (92, 54), (104, 62))):
-        capsule(s, hand, x + 6, y + 14, 12, int(30 - abs(i - 1.5) * 4))
-    capsule(s, hand, 118, 92, 11, 22)                 # thumb
+    ink = mix(INK, PAPER, 0.2)
+    pygame.draw.line(s, ink, (12, 82), (12, 10), 4)
+    pygame.draw.polygon(s, ink, [(1, 16), (23, 16), (12, 0)])
+    try:
+        img = pygame.font.Font(None, 26).render('light sensor', 0, ink)   # no fringe
+        s.blit(img, (26, 8))
+    except Exception:
+        pass
     return s
 
 
@@ -686,9 +687,8 @@ def draw_berry(surf, x, y, d, k=0.0):
 def draw_ball(surf, x, y, d, angle=0.6, k=0.0):
     r = max(4, d / 2)
     pygame.draw.circle(surf, mix(BALL_COLOR, DUSK, k), (x, y), r)
-    dx, dy = math.cos(angle) * r * 0.8, math.sin(angle) * r * 0.8
-    pygame.draw.line(surf, mix(mix(BALL_COLOR, (255, 255, 255), 0.75), DUSK, k),
-                     (int(x - dx), int(y - dy)), (int(x + dx), int(y + dy)), max(2, r / 3))
+    pygame.draw.circle(surf, mix(mix(BALL_COLOR, (255, 255, 255), 0.45), DUSK, k),
+                       (x - r / 3, y - r / 3), max(2, r / 3))
 
 
 def draw_moon(surf, x, y, d, bg, k=0.0):
@@ -1416,6 +1416,9 @@ class Mind:
                 continue
             n, trig, t0, wait = self.asked
             self.asked = None
+            if mote.outside() and trig != 'goodbye':
+                log('mind: %s dropped (going out)' % trig)
+                continue
             # "line=...", or "error=...", then "<TAB>heard=..." for speech
             parts = line.split('\t')
             heard = [p[6:] for p in parts[1:] if p.startswith('heard=')]
@@ -1448,7 +1451,7 @@ class Mind:
                 mote.feel_hello(None)
             elif trig == 'heard':
                 mote.feel_heard(None)
-            if trig == 'hello':
+            if trig == 'hello' or (mote.outside() and trig != 'goodbye'):
                 pass
             elif n is None:
                 self.say(fallback(trig), trig, 'fallback, no mind')
@@ -1754,7 +1757,9 @@ class Mote:
             chirp(row['chirp'])
         if row['memory']:
             self.remember(row['memory'])
-        if row['say']:
+        if row['say'] == 2 and MIND:                     # a fixed line, said at once
+            MIND.say(row['line'], name, 'fixed line')
+        elif row['say']:
             self.want(name)
 
     def feed_need(self, name, amount=None):
@@ -1916,6 +1921,7 @@ class Mote:
             return
         log('goes outside')
         note('goes outside')
+        self.wants = None                                # only the goodbye now
         self.ending, self.ending_t = 'outside', now()
         self.set_expr('peek', PEEK_TIME)
         chirp('wow')
@@ -1997,7 +2003,7 @@ class Mote:
             self.change_trust(ANGRY_TRUST, 'woken again and again', False)
             log('angry: no naps for %d s' % NAP_BLOCK)
         else:
-            self.event('groggy')
+            self.event('woke-early')
             self.grow(-1, 'woken early')
 
     def tick_needs(self, dt):
@@ -2017,9 +2023,9 @@ class Mote:
                     self.ever_empty = True
                     log('assessment: a need went empty (not-yet ending)')
         if [n for n in self.needs if n.empty()]:
-            self.empty_acc += dt * NEED_SPEED
-            if self.empty_acc >= 10.0:
-                self.empty_acc -= 10.0
+            self.empty_acc += dt                         # real seconds, even in fast mode
+            if self.empty_acc >= EMPTY_GROW_EVERY:
+                self.empty_acc -= EMPTY_GROW_EVERY
                 self.grow(-1, 'a need stayed empty')
         else:
             self.empty_acc = 0.0
@@ -2043,6 +2049,8 @@ class Mote:
 
     def want(self, trigger):
         # the mind sends only the newest, so this replaces any older wish
+        if self.outside() and trigger != 'goodbye':
+            return                                       # only the goodbye now
         if self.wants and self.wants != trigger:
             log('wants %s (replaces %s)' % (trigger, self.wants))
         self.wants = trigger
@@ -2051,7 +2059,14 @@ class Mote:
     def memory_text(self, everything=False):
         # "what,seconds ago|..." for mote-mind; everything = its whole life
         t = now()
-        mems = everything and self.life or self.memories
+        mems = self.memories
+        if everything:                                   # each thing once, newest 20
+            last = {}
+            for s, m in self.life:
+                last[m] = s
+            mems = [(s, m) for m, s in last.items()]
+            mems.sort()
+            mems = mems[-20:]
         return '|'.join(['%s,%d' % (clean(m), t - s) for s, m in mems])
 
     def what(self, trig):
@@ -3657,8 +3672,8 @@ def main():
                 and not mote.morning and t >= mote.nap_block_until:
             # lamp off, awake: a hand and an arrow point at the light sensor.
             # It bobs in 3 steps, so it is redrawn only a few times a second
-            b = int(abs(math.sin(t * math.pi / 0.9)) * 2.99) * 4
-            want = Rect(SENSOR_AT[0] + b, SENSOR_AT[1] + b, 130, 130)
+            b = int(abs(math.sin(t * math.pi / 0.9)) * 2.99) * 3
+            want = Rect(SENSOR_AT[0], SENSOR_AT[1] + b, 170, 84)
         if want != hint_area or full:
             if hint_area and not full:
                 paint(hint_area)
