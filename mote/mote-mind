@@ -23,6 +23,8 @@
 # and the state: personality, needs (name:value,...), day, first (the first
 # thing it heard). With allmem=1 every memory is used, not the 3 newest (the
 # goodbye, made from its whole life).
+# trigger=heard with wordsonly=1 (the hello at the egg) answers with what was
+# heard only, without a line:  out: line=<TAB>heard=hello little one
 import json
 import re
 import sys
@@ -201,6 +203,8 @@ def answer(req, pcm):
             heard = recognize(pcm)
             if not re.search(r"[A-Za-z]", heard):
                 return "error=heard nothing\theard="
+            if req.get("wordsonly") == "1":
+                return "line=\theard=%s" % heard.replace("\t", " ")
         line = ask(req, heard)
         if heard is None:
             return "line=%s" % line

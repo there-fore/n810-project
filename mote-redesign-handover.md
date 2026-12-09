@@ -101,10 +101,10 @@ Build of [MOTE-REDESIGN.md](MOTE-REDESIGN.md) for the 9 Dec showcase, on branch 
 ## Item 9: hello through the mind (done)
 
 - While the egg hears a voice, the audio streams to the mind as in step 6. When it hatches, the hello goes to speech recognition (`trigger=heard`; no onode change). Its words become Mote's first word (sent as `first=` from then on) and a memory (`first heard "hello, little one"`); the first line starts with a hatchling's try at it ("Hel... lo?").
-- Skipped (device-only hello kept) if no words come back within `HELLO_ASR_WAIT` (6 s), if longer than 6 words, or if a word is on `HELLO_SKIP`. The personality always comes from the device's measurement.
-- Timing: the words come back about 4 s after hatching, because mote-mind also writes a reply line that isn't used; the first line follows about 2 s later (thought dots meanwhile). A mote-mind change that skips that line would save about 2 s (needs Rose's OK on onode).
+- Skipped (device-only hello kept) if no words come back within `HELLO_ASR_WAIT` (4 s), if longer than 6 words, or if a word is on `HELLO_SKIP`. The personality always comes from the device's measurement.
+- Timing: the hello is sent with `wordsonly=1`, so mote-mind only recognizes it (no reply line): words back in about 1 s, the first line about 3 s after hatching. **mote-mind updated on onode 2026-12-09** with Rose's OK (previous version kept as `/usr/local/bin/mote-mind.item4.bak`; the original is still `mote-mind.bak`). An older mote-mind ignores `wordsonly` and still works, just slower.
 - Turn it off: `HELLO_MIND = False`.
-- Test: `mote egg /home/user/mote/hello-test.wav` plays a recorded "Hello little one" (Windows speech voice, 8 kHz) into the egg. With the mind: heard as "Hello, little one.", line "Hel... lo? Big warm sound made me come out. I talk a lot." With `nomind`: the fallback line at once.
+- Test: `mote egg /home/user/mote/hello-test.wav` plays a recorded "Hello little one" (Windows speech voice, 8 kHz) into the egg. With the mind: heard as "Hello, little one.", line "Hel... lo? Big warm sound made me come out. I talk a lot." With `nomind`: the fallback line at once. A real room sound reaching the egg first was recognized as no words, and the device-only line was used, as intended.
 
 ## Not working / open
 

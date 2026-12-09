@@ -116,7 +116,7 @@ HELLO_LOUD = 180           # ...above this -> loud (playful). Voice measured 50-
 HELLO_PERSONALITY = {'quiet': 'shy', 'loud': 'playful', 'long': 'chatty',
                      'short': 'quiet', 'nothing': None}
 HELLO_MIND = True          # item 9: the hello goes to speech recognition (first word)
-HELLO_ASR_WAIT = 6.0       # s: no words back by then -> device-only hello (the mind also writes an unused line: ~4 s in all)
+HELLO_ASR_WAIT = 4.0       # s: no words back by then -> device-only hello
 HELLO_MAX_WORDS = 6        # longer than this isn't a hello: skipped
 HELLO_SKIP = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'kill', 'die', 'stupid', 'ugly', 'hate']
 SIZE_MIN = 0.5             # size at hatching (growth 0); full size at GROW_MAX
@@ -1512,6 +1512,8 @@ class Mind:
         note('ask heard')
         req = 'trigger=heard\tmood=%s\ttrust=%d\tmemories=%s\tulaw=%d' % (
             mote.mood(), mote.trust, mote.memory_text(), len(pcm) / 2)
+        if why == 'hello':
+            req += '\twordsonly=1'        # the egg's hello: just the words, no line
         self.streamed = False
         if self.ready and self.write(req, pcm):
             self.sent.append(self.seq)
