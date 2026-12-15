@@ -12,6 +12,12 @@ Made by Rose Chan ([@there-fore](https://github.com/there-fore)) for PSAM 5600 *
 | 1. Say hello to the egg | 2. It hatches; your hello is its first word | 3. It climbs out of the shell |
 | ![A thought bubble shows a berry](docs/images/04-wants-a-berry.png) | ![After the berry: "My little tummy felt happy and full."](docs/images/05-fed.png) | ![A thought bubble shows a heart](docs/images/06-wants-affection.png) |
 | 4. It wants a berry: tap the bowl | 5. Fed. Every line comes from the model | 6. It wants affection: pet or hold it |
+| ![Lamp off: the room dims and an arrow points to the light sensor](docs/images/07-lamp-off.png) | ![Asleep: the moon in the window](docs/images/08-asleep.png) | ![Morning, a size bigger: "Sun is bright I feel big and soft."](docs/images/09-morning.png) |
+| 7. Lamp off; the arrow points to the light sensor | 8. Sensor covered: it sleeps under the moon | 9. The sun rises and it wakes up bigger |
+| ![Woken too early: "I need more sleep."](docs/images/10-woken-early.png) | ![Grown: an arrow points down to the keyboard](docs/images/11-ready.png) | ![Outside: "It feels warm and big outside you. I want to see."](docs/images/12-outside.png) |
+| 10. Woken too early | 11. Grown: slide out the keyboard | 12. It steps outside |
+| ![The goodbye: "I feel new. I went where I wanted to go. Bye."](docs/images/13-goodbye.png) | ![The ending screen: "Mote no. 1 has gone out into the world."](docs/images/14-ending.png) | ![The title screen: "Something is about to hatch."](docs/images/00-title.png) |
+| 13. Its goodbye, written from its life | 14. The ending, with credits | Then the title, for the next visitor |
 
 *These screenshots are from the N810's screen (800×480), taken by Mote's own test modes. The line along the bottom shows Mote's readings (personality, the four needs, growth, trust, day) and the mind's status. It is a debug line, and it was on at the showcase.*
 
