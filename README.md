@@ -114,6 +114,34 @@ All work was co-authored with the models named above, following the course's [at
 
 I directed the work through Claude Code sessions. Each feature was a branch and a pull request, and every PR description says what was asked and what was tested. The running notes, [HANDOVER.md](HANDOVER.md) and [mote-redesign-handover.md](mote-redesign-handover.md), record the decisions, the dead ends and the measurements.
 
+### How I directed the model
+
+I didn't publish the raw session logs, because they contain my email and server addresses. This is what they show:
+
+- **How I worked.** The showcase version was built from one written spec, [MOTE-REDESIGN.md](MOTE-REDESIGN.md), one item at a time. After each item, Claude:
+  - committed and pushed it
+  - installed it on the N810, with my OK
+  - tested it with scripted screenshots
+  - wrote up the result in [mote-redesign-handover.md](mote-redesign-handover.md)
+
+  I reviewed each item before the next one started.
+- **Rules I set.**
+  - Ask before installing or changing anything on the N810 or the server.
+  - Ask before deciding anything the spec doesn't cover.
+  - Keep about 20 frames a second.
+  - If a shape doesn't look right at the N810's size, show me options rather than guess.
+- **Corrections from my rehearsal (9 December).**
+  - Mote should *say* it's sleepy and ask for the lights off.
+  - The arrow should point at the light sensor, with a small label.
+  - Mote should say "I need more sleep" when woken early.
+  - The growth counter was stuck between 0 and 1.
+  - The ball had a stripe through it.
+- **Dead ends.**
+  - The Vibe DJ concept.
+  - OpenCode on the node, too heavy for plain questions.
+  - USB networking to the N810, which was parked for Wi-Fi.
+  - Clapping and talking to Mote after it hatches, cut for the showcase.
+
 ## For PSAM 5600: the learning outcomes
 
 | Outcome | Where it shows in this project |
