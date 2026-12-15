@@ -127,3 +127,7 @@ I directed the work through Claude Code sessions. Each feature was a branch and 
 ## Licence
 
 MIT, the same licence as the course repo: anyone may reuse, change or share the code, as long as the copyright notice stays with it. See [LICENSE](LICENSE).
+
+## Code of conduct
+
+This project follows a [Code of Conduct](CODE_OF_CONDUCT.md) adapted from the course's (Contributor Covenant 2.0).

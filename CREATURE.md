@@ -1,5 +1,7 @@
 # Creature demo sketch (October)
 
+> **Update (December 2026):** this demo became the final project, **Mote**, replacing the Environmental Vibe DJ. The showcase version is described in the [README](README.md) and [MOTE-REDESIGN.md](MOTE-REDESIGN.md); this file keeps the October design and build notes.
+
 A short demo, **separate from the final project** ([PROJECT.md](PROJECT.md), Environmental Vibe DJ). Its purpose is to show what the N810 can do before the final project. Brief written 2026-10-25 from the original handover and the sensor probes. The proposed design and build plan are under [Design](#design-proposed-2026-10-25) and [Build plan](#build-plan).
 
 ## Concept

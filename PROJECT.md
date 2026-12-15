@@ -1,5 +1,7 @@
 # Project: Environmental Vibe DJ
 
+> **Superseded (December 2026):** this was the first concept, from October. The final project is **Mote**, a creature that lives in the N810; see the [README](README.md).
+
 The artistic side of the N810 project (PSAM 5600 B, Fall 2026). The technical setup is in [N810-setup.md](N810-setup.md); commands are in [CHEATSHEET.md](CHEATSHEET.md).
 
 > **Before technical work, reread the Big Questions.** Each technical decision should serve the chosen framing, not just work.
