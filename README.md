@@ -6,6 +6,15 @@ Mote uses the device's own sensors: the touch screen, the light sensor, the micr
 
 Made by Rose Chan ([@there-fore](https://github.com/there-fore)) for PSAM 5600 *Small Linux Devices, Large Language Models* at Parsons, Fall 2026. It was shown at the final showcase on 9 December 2026.
 
+| | |
+|---|---|
+| ![The N810 in my hand: Mote, still in its shell, says "I'm getting sleepy... can you turn off the lights?"](docs/images/photo-sleepy.jpg) | ![A finger reaches for the ball while Mote thinks about a berry](docs/images/photo-berry.jpg) |
+| ![The keyboard slid out: Mote outside on the path, "So much bright out there!"](docs/images/photo-outside.jpg) | ![Asleep under a dark window, the light sensor covered by a thumb](docs/images/photo-asleep.jpg) |
+
+*Mote running on the N810, 15 December 2026. Photos cropped to the device.*
+
+**Screenshots, step by step:**
+
 | | | |
 |---|---|---|
 | ![The egg: "Say hello so it knows your voice."](docs/images/01-egg.png) | ![Just hatched, in its shell: "Hel... lo? You hear a big voice. It made me feel small."](docs/images/02-first-words.png) | ![Out of the shell: "I feel tiny. Hello sound makes me wiggle a lot."](docs/images/03-hatched.png) |
